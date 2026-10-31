@@ -7,6 +7,8 @@ load_dotenv(".env")
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 
+pytestmark = [pytest.mark.db, pytest.mark.live_llm]
+
 @pytest_asyncio.fixture
 async def async_client():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", timeout=30.0) as ac:

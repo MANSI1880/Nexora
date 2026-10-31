@@ -2,13 +2,17 @@ import os
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
+from app.database.config import resolve_database_url
+
 env_path = os.path.join(os.path.dirname(__file__), "../../.env")
 root_env_path = os.path.join(os.path.dirname(__file__), "../../../.env")
-load_dotenv(env_path, override=True)
-load_dotenv(root_env_path, override=True)
+# Real environment variables take precedence over .env files (tests rely on this
+# to pin DATABASE_URL); the root .env takes precedence over backend/.env.
+load_dotenv(root_env_path)
+load_dotenv(env_path)
 
-# Use environment variable or default for local dev
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+asyncpg://user:password@localhost:5432/nexora_db")
+# DATABASE_URL (or the local default); in a test process, a validated local TEST_DATABASE_URL instead.
+DATABASE_URL = resolve_database_url()
 
 from sqlalchemy import NullPool
 engine = create_async_engine(DATABASE_URL, echo=False, poolclass=NullPool)

@@ -23,6 +23,11 @@ def get_cors_origins(cors_env: str | None = None) -> list[str]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     validate_jwt_secret()
+    try:
+        from app.rag.retriever import get_vector_store
+        get_vector_store()
+    except Exception:
+        pass
     yield
 
 app = FastAPI(title="Nexora API", lifespan=lifespan)

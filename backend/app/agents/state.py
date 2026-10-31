@@ -19,3 +19,5 @@ class AgentState(TypedDict):
     ticket_info: Optional[dict]
     approval_requirement: bool
     final_status: str
+    # Set (to a reason from app.agents.errors) when the AI pipeline could not run
+    error: Optional[str]

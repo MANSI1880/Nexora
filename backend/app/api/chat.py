@@ -8,9 +8,17 @@ from app.auth.dependencies import get_current_user
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.schemas.ticket import TicketCreate
 from app.services import ticket as ticket_service
+from app.models.ticket import TicketStatus
 from app.agents.orchestrator import process_chat_request
+from app.agents.errors import AI_UNAVAILABLE_STATUS
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+# Workflow outcomes that warrant a ticket. Anything else (including AI outages) creates none.
+TICKET_STATUS_BY_OUTCOME = {
+    "pending_approval": TicketStatus.PENDING_APPROVAL,
+    "needs_escalation": TicketStatus.OPEN,
+}
 
 @router.post("", response_model=ChatResponse)
 async def chat_endpoint(
@@ -23,12 +31,21 @@ async def chat_endpoint(
     loop = asyncio.get_running_loop()
     ai_result = await loop.run_in_executor(None, process_chat_request, request.message)
     
-    # Check if the AI wants to create a ticket (e.g. status requires it or action is present)
-    if ai_result.get("status") in ["pending_approval", "needs_escalation"] or ai_result.get("action") is not None:
+    if ai_result.get("status") == AI_UNAVAILABLE_STATUS:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_UNAVAILABLE",
+                "reason": ai_result.get("error"),
+                "message": "The AI assistant is temporarily unavailable, so your request was not processed and no ticket was created. Please try again later.",
+            },
+        )
+
+    initial_status = TICKET_STATUS_BY_OUTCOME.get(ai_result.get("status"))
+    if initial_status is not None:
         title = f"Request: {ai_result.get('intent', 'general')}"
         description = f"User message: {request.message}\nAction: {ai_result.get('action')}\nAI Response: {ai_result.get('response')}"
-        
-        initial_status = "PENDING_APPROVAL" if ai_result.get("status") == "pending_approval" else "OPEN"
+
         ticket_in = TicketCreate(title=title, description=description, priority="MEDIUM")
         new_ticket = await ticket_service.create_ticket(db, ticket_in, current_user.id, status=initial_status)
         

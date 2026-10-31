@@ -59,11 +59,17 @@ export default function ChatPage() {
       };
 
       setMessages((prev) => [...prev, aiMessage]);
-    } catch {
+    } catch (err) {
+      // The backend returns a structured 503 detail when the AI is unavailable.
+      const detail = (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;
+      const serverMessage =
+        detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string'
+          ? detail.message
+          : null;
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: 'ai',
-        content: 'Unable to connect to Nexora. Please try again.',
+        content: serverMessage ?? 'Unable to connect to Nexora. Please try again.',
       };
       setMessages((prev) => [...prev, errorMessage]);
     } finally {

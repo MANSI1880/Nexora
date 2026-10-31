@@ -12,8 +12,8 @@ from alembic import context
 config = context.config
 
 # Interpret the config file for Python logging.
-# This line sets up loggers basically.
-if config.config_file_name is not None:
+# This line sets up loggers basically. Callers embedding Alembic (e.g. tests) can opt out.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
 # add your model's MetaData object here
@@ -26,12 +26,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 load_dotenv()
 
 from app.models import Base
+from app.database.config import resolve_database_url
+from app.database.migration_lock import acquire_migration_lock
 
 target_metadata = Base.metadata
-config.set_main_option(
-    "sqlalchemy.url",
-    os.getenv("DATABASE_URL", "postgresql+asyncpg://user:password@localhost:5432/nexora_db")
-)
+# Same rules as the app: DATABASE_URL normally, a validated local TEST_DATABASE_URL in tests.
+config.set_main_option("sqlalchemy.url", resolve_database_url())
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -67,6 +67,7 @@ def do_run_migrations(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata)
 
     with context.begin_transaction():
+        acquire_migration_lock(connection)
         context.run_migrations()
 
 

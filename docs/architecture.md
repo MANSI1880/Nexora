@@ -70,9 +70,22 @@ Nexora/
 }
 ```
 
+- A ticket is created only when the workflow ends in `pending_approval` (ticket status `PENDING_APPROVAL`) or `needs_escalation` (status `OPEN`).
+- **AI unavailable** (missing `GEMINI_API_KEY`, Gemini outage/quota/timeout, knowledge-base retrieval failure): HTTP `503`, no ticket is created:
+```json
+{ "detail": { "code": "AI_UNAVAILABLE", "reason": "not_configured | llm_error | retrieval_error", "message": "..." } }
+```
+
 `GET /api/tickets`
 - **Request:** Headers (Auth Token)
 - **Response:** `[ { "id": "TKT-123", "status": "OPEN", "created_at": "..." } ]`
+
+`PUT /api/tickets/{id}` (ticket rules)
+- `status` ∈ `OPEN, IN_PROGRESS, PENDING_APPROVAL, APPROVED, REJECTED, RESOLVED, CLOSED`; `priority` ∈ `LOW, MEDIUM, HIGH, CRITICAL` (case-insensitive, stored uppercase). Other values → `422`.
+- Only IT Support/Admin may change `status`/`priority` (`403` otherwise).
+- `PENDING_APPROVAL`, `APPROVED`, `REJECTED` are set only by the approval workflow (`POST /api/tickets/{id}/approve|reject`); setting them here → `400`.
+- A ticket pending approval cannot be modified at all (`409`); after an approval decision its title/description stay locked (`409`).
+- Staff status changes follow a fixed transition table (e.g. `REJECTED` → `CLOSED` only); invalid transitions → `400`.
 
 ### AI Architecture inside Backend
 The AI layer (Mansi) is integrated directly into the FastAPI backend to avoid complex microservices overhead and simplify deployment. The API routes (`backend/app/api`) will call the LangGraph orchestrator (`backend/app/agents/orchestrator.py`).

@@ -1,0 +1,28 @@
+# Dependencies & build output
+node_modules/
+.next/
+out/
+build/
+
+# Environment files and local credentials, at any depth (a pattern without `**/` only
+# matches at the build-context root)
+**/.env
+**/.env.*
+!**/.env.example
+**/secrets/
+**/*.pem
+**/*.key
+**/.npmrc
+**/.netrc
+**/*credentials*.json
+
+# Version control & logs
+.git
+.gitignore
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# System
+.DS_Store
+Thumbs.db

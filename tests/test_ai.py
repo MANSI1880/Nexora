@@ -4,9 +4,9 @@ from app.agents.orchestrator import process_chat_request
 from app.schemas.chat import ChatResponse
 
 @patch("app.agents.orchestrator.route_intent")
-@patch("app.agents.orchestrator.ChatGoogleGenerativeAI")
+@patch("app.agents.orchestrator.get_llm")
 @patch("app.rag.retriever.init_vector_store")
-def test_vpn_request(mock_init_vs, mock_llm_orch, mock_route_intent):
+def test_vpn_request(mock_init_vs, mock_get_llm, mock_route_intent):
     # Mock Router
     mock_route_intent.return_value = {"intent": "vpn_troubleshooting", "confidence": 0.95}
     
@@ -20,8 +20,8 @@ def test_vpn_request(mock_init_vs, mock_llm_orch, mock_route_intent):
     
     from langchain_core.messages import AIMessage
     mock_msg = AIMessage(content="To fix VPN, restart Cisco AnyConnect.")
-    mock_llm_orch.return_value.invoke.return_value = mock_msg
-    mock_llm_orch.return_value.return_value = mock_msg
+    mock_get_llm.return_value.invoke.return_value = mock_msg
+    mock_get_llm.return_value.return_value = mock_msg
 
     result = process_chat_request("My VPN is not working")
     
@@ -32,6 +32,7 @@ def test_vpn_request(mock_init_vs, mock_llm_orch, mock_route_intent):
     assert "vpn.md" in validated_response.sources[0]
     assert validated_response.status == "resolved"
 
+@patch("app.agents.orchestrator.get_llm", MagicMock())
 @patch("app.agents.orchestrator.route_intent")
 def test_unknown_request(mock_route_intent):
     # Mock Router
@@ -44,6 +45,7 @@ def test_unknown_request(mock_route_intent):
     assert validated_response.intent == "unknown"
     assert validated_response.status == "needs_escalation"
 
+@patch("app.agents.orchestrator.get_llm", MagicMock())
 @patch("app.agents.orchestrator.route_intent")
 def test_action_request(mock_route_intent):
     # Mock Router

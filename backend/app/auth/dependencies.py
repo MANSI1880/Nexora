@@ -8,7 +8,7 @@ from typing import List
 from app.database.connection import get_db
 from app.models.user import User
 from app.schemas.token import TokenData
-from app.auth.jwt import JWT_SECRET, JWT_ALGORITHM
+from app.auth.jwt import JWT_ALGORITHM, get_jwt_secret
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
@@ -20,7 +20,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme), db: AsyncSession
     )
     
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         username: str = payload.get("sub")
         if username is None:
             raise credentials_exception

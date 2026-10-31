@@ -60,20 +60,25 @@ async def update_ticket_endpoint(
         await db.commit()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
 
-    # Regular users cannot change status or priority
-    if current_user.role not in ["admin", "it_support"]:
-        if ticket_update.status is not None or ticket_update.priority is not None:
-            await ticket_service.create_audit_log(
-                db,
-                "unauthorized_status_change",
-                current_user.id,
-                f"Attempted to modify status/priority on ticket {ticket_id}"
-            )
-            await db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only IT Support or Admin can alter ticket status or priority"
-            )
+    # Regular users cannot change status or priority; nobody may set approval
+    # outcomes here or edit a ticket that is awaiting an approval decision.
+    approval = await ticket_service.get_approval_by_ticket_id(db, ticket_id)
+    try:
+        ticket_service.check_ticket_update_allowed(
+            db_ticket,
+            ticket_update,
+            is_staff=current_user.role in ["admin", "it_support"],
+            approval_decided=approval is not None,
+        )
+    except ticket_service.TicketUpdateNotAllowed as exc:
+        await ticket_service.create_audit_log(
+            db,
+            exc.audit_action,
+            current_user.id,
+            f"Rejected update on ticket {ticket_id}: {exc.detail}"
+        )
+        await db.commit()
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
 
     return await ticket_service.update_ticket(db, db_ticket, ticket_update, current_user.id)
 

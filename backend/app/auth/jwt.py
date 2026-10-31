@@ -2,21 +2,48 @@ import os
 from datetime import datetime, timedelta, timezone
 from jose import jwt
 
-JWT_SECRET = os.getenv("JWT_SECRET", "change-me")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "30"))
 
-def get_jwt_secret() -> str:
-    return os.getenv("JWT_SECRET", "change-me")
+# JWT_SECRET must be configured explicitly in every environment, development included:
+# there is no fallback, because any secret written in this repo is public.
+MIN_JWT_SECRET_LENGTH = 32
+MIN_JWT_SECRET_DISTINCT_CHARS = 10
+KNOWN_DEFAULT_SECRETS = {
+    "change-me", "secret", "dev-jwt-secret-not-for-prod", "nexora-insecure-development-only-jwt-secret",
+}
+# Fragments of placeholder text (e.g. from .env.example) that must never be used as a real secret.
+PLACEHOLDER_MARKERS = (
+    "change-me", "changeme", "change_me", "replace", "placeholder", "example",
+    "your-secret", "your_secret", "not-for-prod", "insecure",
+)
 
-def validate_jwt_secret(secret: str | None = None, environment: str | None = None) -> bool:
-    sec = secret if secret is not None else get_jwt_secret()
-    env = (environment if environment is not None else os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "development"))).lower()
+def validate_jwt_secret(secret: str | None = None) -> bool:
+    """Raises ValueError unless the secret (default: JWT_SECRET) is explicitly set and strong.
 
-    if env in ["production", "prod"]:
-        if not sec or sec == "change-me":
-            raise ValueError("JWT_SECRET must be set to a secure secret in production; default 'change-me' is not allowed.")
+    Never includes the secret in the error.
+    """
+    sec = secret if secret is not None else os.getenv("JWT_SECRET", "")
+    problem = None
+    if not sec:
+        problem = "is not set"
+    elif sec.lower() in KNOWN_DEFAULT_SECRETS or any(m in sec.lower() for m in PLACEHOLDER_MARKERS):
+        problem = "is a known default or placeholder value"
+    elif len(sec) < MIN_JWT_SECRET_LENGTH:
+        problem = f"is shorter than {MIN_JWT_SECRET_LENGTH} characters"
+    elif len(set(sec)) < MIN_JWT_SECRET_DISTINCT_CHARS:
+        problem = "is too repetitive to be random"
+    if problem:
+        raise ValueError(
+            f"JWT_SECRET {problem}. Generate one with "
+            "`python -c \"import secrets; print(secrets.token_urlsafe(48))\"` and set it in the environment or .env."
+        )
     return True
+
+def get_jwt_secret() -> str:
+    secret = os.getenv("JWT_SECRET", "")
+    validate_jwt_secret(secret)
+    return secret
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()

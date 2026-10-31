@@ -3,16 +3,80 @@ from sqlalchemy.future import select
 from sqlalchemy import update
 from datetime import datetime, timezone
 
-from app.models.ticket import Ticket
+from app.models.ticket import Ticket, TicketStatus
 from app.models.approval import Approval
 from app.models.audit_log import AuditLog
 from app.schemas.ticket import TicketCreate, TicketUpdate
+
+# Statuses that only the approval workflow (AI request + approve/reject endpoints) may set.
+WORKFLOW_ONLY_STATUSES = {TicketStatus.PENDING_APPROVAL, TicketStatus.APPROVED, TicketStatus.REJECTED}
+
+# Status changes staff may make through the general update endpoint.
+STAFF_STATUS_TRANSITIONS = {
+    TicketStatus.OPEN: {TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED, TicketStatus.CLOSED},
+    TicketStatus.IN_PROGRESS: {TicketStatus.OPEN, TicketStatus.RESOLVED, TicketStatus.CLOSED},
+    TicketStatus.APPROVED: {TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED, TicketStatus.CLOSED},
+    TicketStatus.REJECTED: {TicketStatus.CLOSED},
+    TicketStatus.RESOLVED: {TicketStatus.OPEN, TicketStatus.CLOSED},
+    TicketStatus.CLOSED: set(),
+}
+
+class TicketUpdateNotAllowed(Exception):
+    def __init__(self, status_code: int, detail: str, audit_action: str):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+        self.audit_action = audit_action
+
+def check_ticket_update_allowed(
+    db_ticket: Ticket, ticket_update: TicketUpdate, is_staff: bool, approval_decided: bool = False
+) -> None:
+    """Raises TicketUpdateNotAllowed if the general update endpoint must not apply this change.
+
+    approval_decided: an approve/reject decision has been recorded for this ticket.
+    """
+    if not is_staff and (ticket_update.status is not None or ticket_update.priority is not None):
+        raise TicketUpdateNotAllowed(
+            403, "Only IT Support or Admin can alter ticket status or priority", "unauthorized_status_change"
+        )
+
+    if db_ticket.status == TicketStatus.PENDING_APPROVAL and ticket_update.model_dump(exclude_none=True):
+        raise TicketUpdateNotAllowed(
+            409,
+            "Ticket is pending approval and cannot be modified; use the approve or reject endpoints",
+            "blocked_pending_ticket_update",
+        )
+
+    # Keep the request text exactly as the approver saw it, even after the ticket moves on.
+    decided = approval_decided or db_ticket.status in (TicketStatus.APPROVED, TicketStatus.REJECTED)
+    if decided and (ticket_update.title is not None or ticket_update.description is not None):
+        raise TicketUpdateNotAllowed(
+            409,
+            "Ticket title and description are locked after an approval decision",
+            "blocked_decided_ticket_edit",
+        )
+
+    new_status = ticket_update.status
+    if new_status is None or new_status == db_ticket.status:
+        return
+    if new_status in WORKFLOW_ONLY_STATUSES:
+        raise TicketUpdateNotAllowed(
+            400,
+            f"Status '{new_status}' can only be set by the approval workflow",
+            "blocked_workflow_status_change",
+        )
+    if new_status not in STAFF_STATUS_TRANSITIONS.get(db_ticket.status, set()):
+        raise TicketUpdateNotAllowed(
+            400,
+            f"Invalid status transition from '{db_ticket.status}' to '{new_status}'",
+            "invalid_status_transition",
+        )
 
 async def create_audit_log(db: AsyncSession, action: str, user_id: int | None = None, details: str | None = None):
     log = AuditLog(user_id=user_id, action=action, details=details, timestamp=datetime.now(timezone.utc).replace(tzinfo=None))
     db.add(log)
 
-async def create_ticket(db: AsyncSession, ticket_in: TicketCreate, user_id: int, status: str = "OPEN") -> Ticket:
+async def create_ticket(db: AsyncSession, ticket_in: TicketCreate, user_id: int, status: TicketStatus = TicketStatus.OPEN) -> Ticket:
     db_ticket = Ticket(
         title=ticket_in.title,
         description=ticket_in.description,
@@ -75,7 +139,7 @@ async def process_ticket_approval(
     approver_id: int,
     approved: bool
 ) -> tuple[Ticket, Approval]:
-    new_ticket_status = "APPROVED" if approved else "REJECTED"
+    new_ticket_status = TicketStatus.APPROVED if approved else TicketStatus.REJECTED
     approval_status = "APPROVED" if approved else "DENIED"
 
     db_ticket.status = new_ticket_status

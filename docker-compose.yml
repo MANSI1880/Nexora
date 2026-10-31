@@ -1,19 +1,51 @@
 version: '3.8'
 
+# Local development stack only: it uses fixed database credentials, so every port is
+# bound to 127.0.0.1. Never deploy this file as-is.
 services:
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - DATABASE_URL=postgresql://user:password@db:5432/nexora_db
+      - DATABASE_URL=postgresql+asyncpg://user:password@db:5432/nexora_db
+      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+      # No default: set JWT_SECRET in the root .env (see .env.example for how to generate one)
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in the root .env - see .env.example}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - ENVIRONMENT=development
     depends_on:
-      - db
+      migrate:
+        condition: service_completed_successfully
+
+  # One-shot schema migration. The API never migrates on startup, so scaling
+  # `backend` to several replicas cannot run migrations concurrently.
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://user:password@db:5432/nexora_db
+    healthcheck:
+      disable: true
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - backend
 
   db:
     image: postgres:15
@@ -22,9 +54,14 @@ services:
       POSTGRES_PASSWORD: password
       POSTGRES_DB: nexora_db
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d nexora_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
 volumes:
   postgres_data:

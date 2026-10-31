@@ -13,6 +13,8 @@ from app.models.ticket import Ticket
 from app.services import ticket as ticket_service
 from app.schemas.ticket import TicketCreate
 
+pytestmark = pytest.mark.db
+
 @pytest_asyncio.fixture
 async def async_client():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:

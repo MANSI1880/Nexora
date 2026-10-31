@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { shouldRedirectOnUnauthorized } from './authRedirect';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -22,7 +23,8 @@ apiClient.interceptors.request.use((config) => {
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401 && typeof window !== 'undefined') {
+    // A failed login also returns 401; let the login form show that error instead of reloading.
+    if (shouldRedirectOnUnauthorized(error.response?.status, error.config?.url) && typeof window !== 'undefined') {
       localStorage.removeItem('token');
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = '/login';
