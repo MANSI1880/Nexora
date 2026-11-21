@@ -1,58 +1,382 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
 import asyncio
+import datetime
+import json
+import logging
+import uuid
+from typing import List, Optional
 
-from app.database.connection import get_db
-from app.models.user import User
-from app.auth.dependencies import get_current_user
-from app.schemas.chat import ChatRequest, ChatResponse
-from app.schemas.ticket import TicketCreate
-from app.services import ticket as ticket_service
-from app.models.ticket import TicketStatus
-from app.agents.orchestrator import process_chat_request
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from langchain_core.messages import AIMessage, HumanMessage
+from sqlalchemy import desc, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
 from app.agents.errors import AI_UNAVAILABLE_STATUS
+from app.agents.orchestrator import process_chat_request
+from app.auth.dependencies import get_current_user
+from app.database.connection import get_db
+from app.models.conversation import ChatMessage, Conversation
+from app.models.user import User
+from app.schemas.chat import (
+    ChatMessageItem,
+    ChatRequest,
+    ChatResponse,
+    ConversationSummary,
+    EscalationRequest,
+    EscalationResponse,
+)
+from app.security.rate_limit import RateLimiter, enforce, get_rate_limiter
+from app.services import escalation
+from app.services.escalation import TICKET_STATUS_BY_OUTCOME
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
-# Workflow outcomes that warrant a ticket. Anything else (including AI outages) creates none.
-TICKET_STATUS_BY_OUTCOME = {
-    "pending_approval": TicketStatus.PENDING_APPROVAL,
-    "needs_escalation": TicketStatus.OPEN,
-}
+AI_UNAVAILABLE_MESSAGE = (
+    "The AI assistant is temporarily unavailable, so your request was not processed and no ticket "
+    "was created. Please try again later."
+)
+
+def _title_from_message(message: str, max_chars: int = 40) -> str:
+    cleaned = message.strip().splitlines()[0] if message.strip() else "New Conversation"
+    return cleaned[:max_chars].rstrip() + ("..." if len(cleaned) > max_chars else "")
+
+def parse_sources(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, list) else [str(data)]
+    except Exception:
+        return [raw]
+
+async def _get_user_conversation(db: AsyncSession, conversation_id: str, user_id: int) -> Optional[Conversation]:
+    try:
+        res = await db.execute(
+            select(Conversation).where(
+                Conversation.id == conversation_id,
+                Conversation.user_id == user_id
+            )
+        )
+        scalars = res.scalars()
+        if asyncio.iscoroutine(scalars):
+            scalars = await scalars
+        first_fn = getattr(scalars, "first", None)
+        if callable(first_fn):
+            val = first_fn()
+            return (await val) if asyncio.iscoroutine(val) else val
+    except Exception as exc:
+        logger.warning("Error fetching conversation %s: %s", conversation_id, exc)
+    return None
+
+async def _get_duplicate_reply(db: AsyncSession, conversation_id: str, client_message_id: str) -> Optional[ChatResponse]:
+    try:
+        res = await db.execute(
+            select(ChatMessage).where(
+                ChatMessage.conversation_id == conversation_id,
+                ChatMessage.client_message_id == client_message_id
+            )
+        )
+        scalars = res.scalars()
+        if asyncio.iscoroutine(scalars):
+            scalars = await scalars
+        first_fn = getattr(scalars, "first", None)
+        user_msg = (await first_fn()) if callable(first_fn) and asyncio.iscoroutine(first_fn()) else (first_fn() if callable(first_fn) else None)
+        if user_msg and hasattr(user_msg, "id"):
+            reply_res = await db.execute(
+                select(ChatMessage).where(
+                    ChatMessage.conversation_id == conversation_id,
+                    ChatMessage.role == "assistant",
+                    ChatMessage.id > user_msg.id
+                ).order_by(ChatMessage.id.asc()).limit(1)
+            )
+            r_scalars = reply_res.scalars()
+            if asyncio.iscoroutine(r_scalars):
+                r_scalars = await r_scalars
+            r_first = getattr(r_scalars, "first", None)
+            reply = (await r_first()) if callable(r_first) and asyncio.iscoroutine(r_first()) else (r_first() if callable(r_first) else None)
+            if reply and hasattr(reply, "content"):
+                return ChatResponse(
+                    response=reply.content,
+                    intent=getattr(reply, "intent", None) or "unknown",
+                    confidence=getattr(reply, "confidence", None) or 1.0,
+                    sources=parse_sources(getattr(reply, "sources", None)),
+                    ticket_id=getattr(reply, "ticket_id", None),
+                    action=getattr(reply, "action", None),
+                    status=getattr(reply, "status", None) or "resolved",
+                    conversation_id=conversation_id,
+                )
+    except Exception as exc:
+        logger.warning("Error checking duplicate reply: %s", exc)
+    return None
+
+async def _get_recent_history_messages(db: AsyncSession, conversation_id: str, max_turns: int = 6) -> list:
+    try:
+        res = await db.execute(
+            select(ChatMessage)
+            .where(ChatMessage.conversation_id == conversation_id)
+            .order_by(ChatMessage.id.desc())
+            .limit(max_turns)
+        )
+        scalars = res.scalars()
+        if asyncio.iscoroutine(scalars):
+            scalars = await scalars
+        all_fn = getattr(scalars, "all", None)
+        rows = (await all_fn()) if callable(all_fn) and asyncio.iscoroutine(all_fn()) else (all_fn() if callable(all_fn) else [])
+        if not rows or not isinstance(rows, (list, tuple)):
+            return []
+        history = []
+        for row in reversed(rows):
+            role = getattr(row, "role", "")
+            content = getattr(row, "content", "")
+            if role == "user":
+                history.append(HumanMessage(content=content))
+            elif role == "assistant":
+                history.append(AIMessage(content=content))
+        return history
+    except Exception as exc:
+        logger.warning("Error fetching history messages: %s", exc)
+        return []
+
+async def _persist_chat_turn(
+    db: AsyncSession,
+    user_id: int,
+    conversation: Optional[Conversation],
+    user_text: str,
+    ai_result: dict,
+    client_message_id: Optional[str] = None
+) -> Optional[str]:
+    try:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if not conversation or not hasattr(conversation, "id"):
+            conversation = Conversation(
+                id=str(uuid.uuid4()),
+                user_id=user_id,
+                title=_title_from_message(user_text),
+                created_at=now,
+                updated_at=now,
+            )
+            res = db.add(conversation)
+            if asyncio.iscoroutine(res):
+                await res
+            await db.flush()
+
+        user_msg = ChatMessage(
+            conversation_id=conversation.id,
+            role="user",
+            content=user_text,
+            client_message_id=client_message_id,
+            created_at=now,
+        )
+        asst_msg = ChatMessage(
+            conversation_id=conversation.id,
+            role="assistant",
+            content=ai_result.get("response", ""),
+            intent=ai_result.get("intent"),
+            confidence=ai_result.get("confidence"),
+            status=ai_result.get("status"),
+            sources=json.dumps(ai_result.get("sources", [])),
+            ticket_id=ai_result.get("ticket_id"),
+            action=ai_result.get("action"),
+            created_at=now + datetime.timedelta(milliseconds=50),
+        )
+        r_u = db.add(user_msg)
+        if asyncio.iscoroutine(r_u):
+            await r_u
+        r_a = db.add(asst_msg)
+        if asyncio.iscoroutine(r_a):
+            await r_a
+        conversation.updated_at = now
+        await db.commit()
+        return conversation.id
+    except Exception as exc:
+        logger.warning("Could not persist conversation turn: %s", exc)
+        return conversation.id if conversation and hasattr(conversation, "id") else None
 
 @router.post("", response_model=ChatResponse)
 async def chat_endpoint(
     request: ChatRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    limiter: RateLimiter = Depends(get_rate_limiter),
 ):
-    # Call the AI orchestrator. It expects a message string.
-    # process_chat_request is synchronous, so we should run it in a threadpool to not block the event loop
+    # 1. Enforce rate limits before AI execution
+    await enforce(limiter, "chat_user", str(current_user.id))
+    await enforce(limiter, "ai_daily_quota", str(current_user.id))
+
+    # 2. Check existing conversation if requested
+    conversation: Optional[Conversation] = None
+    history_messages: list = []
+    if request.conversation_id:
+        conversation = await _get_user_conversation(db, request.conversation_id, current_user.id)
+        if not conversation:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conversation not found"
+            )
+        if request.client_message_id:
+            duplicate = await _get_duplicate_reply(db, conversation.id, request.client_message_id)
+            if duplicate:
+                return duplicate
+        history_messages = await _get_recent_history_messages(db, conversation.id)
+
+    # 3. Dispatch AI process_chat_request with conversation history
     loop = asyncio.get_running_loop()
-    ai_result = await loop.run_in_executor(None, process_chat_request, request.message)
-    
+    ai_result = await loop.run_in_executor(
+        None, process_chat_request, request.message, history_messages
+    )
+
+    # 4. Fail-closed on AI outage: no ticket, no persistence
     if ai_result.get("status") == AI_UNAVAILABLE_STATUS:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={
-                "code": "AI_UNAVAILABLE",
-                "reason": ai_result.get("error"),
-                "message": "The AI assistant is temporarily unavailable, so your request was not processed and no ticket was created. Please try again later.",
-            },
+            detail={"code": "AI_UNAVAILABLE", "reason": ai_result.get("error"), "message": AI_UNAVAILABLE_MESSAGE},
         )
 
-    initial_status = TICKET_STATUS_BY_OUTCOME.get(ai_result.get("status"))
-    if initial_status is not None:
-        title = f"Request: {ai_result.get('intent', 'general')}"
-        description = f"User message: {request.message}\nAction: {ai_result.get('action')}\nAI Response: {ai_result.get('response')}"
+    # 5. Create ticket if required by the outcome
+    if ai_result.get("status") in TICKET_STATUS_BY_OUTCOME:
+        await enforce(limiter, "ticket_create_user", str(current_user.id))
+        ticket = await escalation.create_ticket_for_outcome(db, current_user.id, request.message, ai_result)
+        ai_result["ticket_id"] = str(ticket.id)
 
-        ticket_in = TicketCreate(title=title, description=description, priority="MEDIUM")
-        new_ticket = await ticket_service.create_ticket(db, ticket_in, current_user.id, status=initial_status)
-        
-        # Log specifically for AI creation
-        await ticket_service.create_audit_log(db, "ai_ticket_created", current_user.id, f"AI created ticket {new_ticket.id} with status {initial_status}")
-        await db.commit()
-        
-        ai_result["ticket_id"] = str(new_ticket.id)
-        
+    # 6. Persist conversation turn in database
+    conv_id = await _persist_chat_turn(
+        db, current_user.id, conversation, request.message, ai_result, request.client_message_id
+    )
+    if conv_id:
+        ai_result["conversation_id"] = conv_id
+
     return ChatResponse(**ai_result)
+
+@router.get("/conversations", response_model=List[ConversationSummary])
+async def list_conversations(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    """Lists conversations owned by the authenticated employee."""
+    result = await db.execute(
+        select(Conversation)
+        .where(Conversation.user_id == current_user.id)
+        .order_by(desc(Conversation.updated_at))
+        .offset(offset)
+        .limit(limit)
+    )
+    scalars = result.scalars()
+    if asyncio.iscoroutine(scalars):
+        scalars = await scalars
+    all_fn = getattr(scalars, "all", None)
+    conversations = (await all_fn()) if callable(all_fn) and asyncio.iscoroutine(all_fn()) else (all_fn() if callable(all_fn) else [])
+
+    summaries = []
+    for conv in conversations:
+        count = await db.scalar(
+            select(func.count(ChatMessage.id)).where(ChatMessage.conversation_id == conv.id)
+        )
+        if not isinstance(count, int):
+            count = 0
+        last_res = await db.execute(
+            select(ChatMessage.content)
+            .where(ChatMessage.conversation_id == conv.id)
+            .order_by(desc(ChatMessage.id))
+            .limit(1)
+        )
+        l_scalars = last_res.scalars()
+        if asyncio.iscoroutine(l_scalars):
+            l_scalars = await l_scalars
+        l_first = getattr(l_scalars, "first", None)
+        last_msg = (await l_first()) if callable(l_first) and asyncio.iscoroutine(l_first()) else (l_first() if callable(l_first) else None)
+        if not isinstance(last_msg, str):
+            last_msg = None
+
+        summaries.append(ConversationSummary(
+            id=conv.id,
+            title=conv.title,
+            created_at=conv.created_at,
+            updated_at=conv.updated_at,
+            message_count=count or 0,
+            last_message=last_msg,
+        ))
+    return summaries
+
+@router.get("/history", response_model=List[ChatMessageItem])
+async def get_chat_history(
+    conversation_id: str = Query(..., description="ID of the conversation to fetch"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    """Fetches messages for a conversation, enforcing ownership and chronological ordering."""
+    conv = await _get_user_conversation(db, conversation_id, current_user.id)
+    if not conv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    result = await db.execute(
+        select(ChatMessage)
+        .where(ChatMessage.conversation_id == conversation_id)
+        .order_by(ChatMessage.id.asc())
+        .offset(offset)
+        .limit(limit)
+    )
+    scalars = result.scalars()
+    if asyncio.iscoroutine(scalars):
+        scalars = await scalars
+    all_fn = getattr(scalars, "all", None)
+    rows = (await all_fn()) if callable(all_fn) and asyncio.iscoroutine(all_fn()) else (all_fn() if callable(all_fn) else [])
+
+    items = []
+    for row in rows:
+        items.append(ChatMessageItem(
+            id=row.id,
+            conversation_id=row.conversation_id,
+            role=row.role,
+            content=row.content,
+            intent=getattr(row, "intent", None),
+            confidence=getattr(row, "confidence", None),
+            status=getattr(row, "status", None),
+            sources=parse_sources(getattr(row, "sources", None)),
+            ticket_id=getattr(row, "ticket_id", None),
+            action=getattr(row, "action", None),
+            client_message_id=getattr(row, "client_message_id", None),
+            created_at=row.created_at,
+        ))
+    return items
+
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation(
+    conversation_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Deletes a conversation and its messages with ownership validation."""
+    conv = await _get_user_conversation(db, conversation_id, current_user.id)
+    if not conv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    res_del = db.delete(conv)
+    if asyncio.iscoroutine(res_del):
+        await res_del
+    await db.commit()
+    return None
+
+@router.post("/escalate", response_model=EscalationResponse, status_code=status.HTTP_201_CREATED)
+async def escalate_endpoint(
+    body: EscalationRequest,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    limiter: RateLimiter = Depends(get_rate_limiter),
+):
+    """The employee's explicit "Create Ticket" action: an OPEN ticket, no AI involved."""
+    await enforce(limiter, "ticket_create_user", str(current_user.id))
+    ticket, duplicate = await escalation.escalate(db, current_user.id, body.message, body.assistant_response)
+    if duplicate:
+        response.status_code = status.HTTP_200_OK
+    return EscalationResponse(
+        ticket_id=str(ticket.id),
+        duplicate=duplicate,
+        response=f"Ticket #{ticket.id} is open. IT support will follow up.",
+    )

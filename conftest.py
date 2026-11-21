@@ -14,6 +14,7 @@ from isolation_guard import (  # noqa: E402,F401  (pytest hooks are discovered b
     pytest_collection_modifyitems,
     pytest_configure,
     pytest_unconfigure,
+    reset_rate_limits,
 )
 
 # Diagnostic scripts in the repo root connect to the configured database on import.

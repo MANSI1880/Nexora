@@ -41,7 +41,11 @@ docker compose -f docker-compose.test.yml up -d   # disposable Postgres on 127.0
 .venv/Scripts/python -m pytest                   # from the repo root
 ```
 
-Tests marked `db` are skipped with a clear reason when the test database is not running. Tests marked `live_llm` (real Gemini calls) only run with `RUN_LIVE_LLM_TESTS=1`. Frontend: `npm test`, `npm run lint`, `npx tsc --noEmit` in `frontend/` (`npm test` needs Node 22.18+, which runs TypeScript tests natively).
+Tests marked `db` are skipped with a clear reason when the test database is not running. Tests marked `live_llm` (real Gemini calls) only run with `RUN_LIVE_LLM_TESTS=1`. Tests marked `docker` need a Docker daemon (set `DOCKER` to the CLI path if it is not on `PATH`). Frontend: `npm test`, `npm run lint`, `npx tsc --noEmit` in `frontend/` (`npm test` needs Node 22.18+, which runs TypeScript tests natively).
+
+Rate limiting in tests: the guard sets `RATE_LIMIT_BACKEND=memory` and resets the counters before every test, so tests never throttle each other. That in-memory store is refused outside a test process; the real Postgres limiter is covered by `backend/tests/test_rate_limits.py`, including persistence across separate engines and a separate process.
+
+After pulling these changes, apply the new migration (adds `rate_limit_counters`): `docker compose up` runs it via the `migrate` service; outside Compose run `alembic upgrade head` from `backend/`.
 
 ## Database Migrations
 Schema changes ship as Alembic migrations in `backend/alembic/versions/`. The API never migrates on startup, so running several replicas is safe.

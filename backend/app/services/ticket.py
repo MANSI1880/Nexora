@@ -1,12 +1,13 @@
+from typing import Callable
+
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import update
 from datetime import datetime, timezone
 
 from app.models.ticket import Ticket, TicketStatus
 from app.models.approval import Approval
-from app.models.audit_log import AuditLog
 from app.schemas.ticket import TicketCreate, TicketUpdate
+from app.services.audit import record_audit
 
 # Statuses that only the approval workflow (AI request + approve/reject endpoints) may set.
 WORKFLOW_ONLY_STATUSES = {TicketStatus.PENDING_APPROVAL, TicketStatus.APPROVED, TicketStatus.REJECTED}
@@ -73,10 +74,21 @@ def check_ticket_update_allowed(
         )
 
 async def create_audit_log(db: AsyncSession, action: str, user_id: int | None = None, details: str | None = None):
-    log = AuditLog(user_id=user_id, action=action, details=details, timestamp=datetime.now(timezone.utc).replace(tzinfo=None))
-    db.add(log)
+    record_audit(db, action, user_id=user_id, details=details)
 
-async def create_ticket(db: AsyncSession, ticket_in: TicketCreate, user_id: int, status: TicketStatus = TicketStatus.OPEN) -> Ticket:
+async def create_ticket(
+    db: AsyncSession,
+    ticket_in: TicketCreate,
+    user_id: int,
+    status: TicketStatus = TicketStatus.OPEN,
+    *,
+    extra_audit: list[tuple[str, Callable[[int], str]]] | None = None,
+) -> Ticket:
+    """Creates the ticket, its audit entry and any extra audit entries in one transaction.
+
+    extra_audit: (action, details-from-ticket-id) pairs for audit entries that belong to the same
+    logical operation (e.g. "ai_ticket_created"). Any failure rolls back all of it.
+    """
     db_ticket = Ticket(
         title=ticket_in.title,
         description=ticket_in.description,
@@ -85,11 +97,16 @@ async def create_ticket(db: AsyncSession, ticket_in: TicketCreate, user_id: int,
         status=status
     )
     db.add(db_ticket)
-    await db.commit()
+    try:
+        await db.flush()  # assigns the id without committing
+        await create_audit_log(db, "ticket_created", user_id=user_id, details=f"Ticket {db_ticket.id} created with status {status}.")
+        for action, details in extra_audit or []:
+            await create_audit_log(db, action, user_id=user_id, details=details(db_ticket.id))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
     await db.refresh(db_ticket)
-
-    await create_audit_log(db, "ticket_created", user_id=user_id, details=f"Ticket {db_ticket.id} created with status {status}.")
-    await db.commit()
     return db_ticket
 
 async def get_ticket_by_id(db: AsyncSession, ticket_id: int, for_update: bool = False, nowait: bool = False) -> Ticket | None:

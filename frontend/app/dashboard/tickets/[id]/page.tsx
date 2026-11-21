@@ -163,6 +163,33 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
         </div>
       )}
 
+      {/* Requester view of a pending approval: nothing has been changed yet */}
+      {!isStaff && isPendingApproval && (
+        <Card className="p-4 border-purple-200 bg-purple-50/50 text-sm text-gray-700">
+          <p role="status">
+            <span className="font-semibold text-gray-900">Awaiting approval.</span>{' '}
+            An IT administrator must approve this request before anything is changed. You&apos;ll see the decision here.
+          </p>
+        </Card>
+      )}
+
+      {/* Approved Status Fulfillment Notice */}
+      {ticket.status.toUpperCase() === 'APPROVED' && (
+        <Card className="p-4 border-emerald-200 bg-emerald-50/60 text-sm text-gray-800">
+          <div role="status" className="flex items-start space-x-3">
+            <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">
+              &#10003;
+            </div>
+            <div>
+              <p className="font-semibold text-emerald-950">Approved &mdash; Awaiting IT Staff Fulfillment</p>
+              <p className="mt-1 text-emerald-900 leading-relaxed">
+                This privileged request has been officially authorized by IT staff. In accordance with corporate governance, Nexora does not simulate external execution: an IT systems administrator will manually provision access or fulfill this request.
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
+
       {/* Staff Approval Actions Card */}
       {isStaff && isPendingApproval && (
         <Card className="p-6 border-purple-200 bg-purple-50/50 shadow-sm">

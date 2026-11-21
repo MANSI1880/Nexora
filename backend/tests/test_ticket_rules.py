@@ -209,7 +209,7 @@ async def test_create_rejects_unknown_priority(endpoint):
 
 def test_lowercase_values_are_still_accepted():
     """Regression: enum validation briefly made 'high'/'in_progress' (accepted before) a 422."""
-    assert TicketCreate(title="t", description="d", priority="high").priority == "HIGH"
+    assert TicketCreate(title="Laptop", description="d", priority="high").priority == "HIGH"
     update = TicketUpdate(status=" in_progress ", priority="Critical")
     assert (update.status, update.priority) == ("IN_PROGRESS", "CRITICAL")
 

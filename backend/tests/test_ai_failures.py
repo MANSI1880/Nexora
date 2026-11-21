@@ -109,8 +109,12 @@ def test_rag_retrieval_failure_is_not_reported_as_resolved(_route):
 
 @patch("app.agents.orchestrator.route_intent", return_value={"intent": "vpn_troubleshooting", "confidence": 0.95})
 def test_rag_generation_failure_is_reported(_route):
+    # A relevant chunk is found, so the LLM is called (and fails). With no relevant chunk the
+    # workflow returns no_match without calling the LLM at all (see test_wave1_outcomes.py).
     store = MagicMock()
-    store.as_retriever.return_value.invoke.return_value = []
+    store.as_retriever.return_value.invoke.return_value = [
+        SimpleNamespace(page_content="Restart the VPN client.", metadata={"title": "VPN Troubleshooting Guide"})
+    ]
     llm = MagicMock()
     llm.invoke.side_effect = RuntimeError("503 from provider")
     llm.side_effect = RuntimeError("503 from provider")
@@ -183,7 +187,7 @@ async def test_resolved_answer_with_stray_action_creates_no_ticket(chat_client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("outcome,expected_status", [("pending_approval", "PENDING_APPROVAL"), ("needs_escalation", "OPEN")])
+@pytest.mark.parametrize("outcome,expected_status", [("pending_approval", "PENDING_APPROVAL"), ("escalated", "OPEN")])
 async def test_escalation_outcomes_still_create_tickets(chat_client, outcome, expected_status):
     result = ai_result(outcome, intent="hardware_request", confidence=0.9)
     with patch("app.api.chat.process_chat_request", return_value=result), \

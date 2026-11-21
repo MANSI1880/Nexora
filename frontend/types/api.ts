@@ -12,16 +12,73 @@ export interface Token {
 export interface ChatRequest {
   message: string;
   conversation_id?: string;
+  client_message_id?: string;
 }
+
+// Only "escalated" (OPEN) and "pending_approval" (PENDING_APPROVAL) come with a ticket.
+export type ChatStatus = 'resolved' | 'needs_clarification' | 'no_match' | 'escalated' | 'pending_approval';
 
 export interface ChatResponse {
   response: string;
   intent: string;
   confidence: number;
   sources: string[];
-  ticket_id?: string;
-  action?: string;
-  status: string;
+  ticket_id?: string | null;
+  action?: string | null;
+  status: ChatStatus;
+  conversation_id?: string;
+}
+
+export interface ChatMessageItem {
+  id: number;
+  conversation_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  intent?: string | null;
+  confidence?: number | null;
+  status?: ChatStatus | string | null;
+  sources?: string[];
+  ticket_id?: string | null;
+  action?: string | null;
+  client_message_id?: string | null;
+  created_at?: string | null;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  last_message?: string | null;
+}
+
+export interface EscalationRequest {
+  message: string;
+  assistant_response?: string;
+}
+
+export interface EscalationResponse {
+  ticket_id: string;
+  status: 'escalated';
+  duplicate: boolean;
+  response: string;
+}
+
+// Structured error bodies returned by the API (429, 503, 413).
+export interface ApiErrorDetail {
+  code: string;
+  message: string;
+  limit?: string;
+  reason?: string | null;
+  retry_after_seconds?: number;
+}
+
+// FastAPI's 422 validation error items.
+export interface ValidationErrorItem {
+  loc: (string | number)[];
+  msg: string;
+  type?: string;
 }
 
 export interface TicketCreate {

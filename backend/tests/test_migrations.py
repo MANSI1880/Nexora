@@ -281,3 +281,33 @@ def test_advisory_lock_serializes_concurrent_migrations(tmp_path):
             migrator.stop()
         # Only the disposable database this test created.
         asyncio.run(pg_execute(admin_dsn, f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
+
+
+@pytest.mark.db
+def test_migrations_upgrade_downgrade_upgrade_on_a_fresh_database():
+    """Every migration (including rate_limit_counters) is reversible and re-appliable."""
+    db_name = f"nexora_test_rev_{uuid.uuid4().hex[:10]}"
+    fresh_url = make_url(isolation_guard.TEST_DATABASE_URL).set(database=db_name).render_as_string(hide_password=False)
+    admin_dsn, fresh_dsn = asyncpg_dsn(isolation_guard.TEST_DATABASE_URL), asyncpg_dsn(fresh_url)
+    asyncio.run(pg_execute(admin_dsn, f'CREATE DATABASE "{db_name}"'))
+    env = {**os.environ, "NEXORA_TEST_MODE": "1", "TEST_DATABASE_URL": fresh_url, "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def alembic(*args):
+        result = subprocess.run([sys.executable, "-m", "alembic", *args], cwd=REPO_ROOT / "backend",
+                                env=env, capture_output=True, text=True, timeout=120)
+        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+
+    def has_table(name):
+        return asyncio.run(pg_fetchval(fresh_dsn, f"SELECT to_regclass('public.{name}')")) is not None
+
+    try:
+        alembic("upgrade", "head")
+        assert has_table("rate_limit_counters") and has_table("tickets")
+        alembic("downgrade", "-1")
+        assert not has_table("rate_limit_counters") and has_table("tickets")
+        alembic("upgrade", "head")
+        assert has_table("rate_limit_counters")
+        head = ScriptDirectory.from_config(isolation_guard.alembic_config()).get_current_head()
+        assert asyncio.run(pg_fetchval(fresh_dsn, "SELECT version_num FROM alembic_version")) == head
+    finally:
+        asyncio.run(pg_execute(admin_dsn, f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))

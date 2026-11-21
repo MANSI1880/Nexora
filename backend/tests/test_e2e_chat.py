@@ -40,7 +40,8 @@ async def test_vpn_troubleshooting_rag(async_client, auth_user):
     assert response.status_code == 200
     data = response.json()
     assert data["intent"] == "vpn_troubleshooting"
-    assert data["status"] == "resolved"
+    # resolved when a knowledge-base article is relevant enough, otherwise no_match; never a ticket
+    assert data["status"] in ("resolved", "no_match")
     assert data["ticket_id"] is None
 
 @pytest.mark.asyncio
@@ -77,14 +78,13 @@ async def test_general_it_question_no_ticket(async_client, auth_user):
     assert response.status_code == 200
     data = response.json()
     assert data["intent"] in ["email_issue", "general_it_support", "unknown"]
-    # If it's a general question, it should be resolved or escalated safely depending on confidence
-    # But it shouldn't just automatically create an action ticket.
-    if data["status"] == "resolved":
-        assert data["ticket_id"] is None
+    # Answered, no matching article, or a clarifying question: none of them creates a ticket.
+    assert data["status"] in ("resolved", "no_match", "needs_clarification")
+    assert data["ticket_id"] is None
 
 @pytest.mark.asyncio
-async def test_unknown_intent_escalation(async_client, auth_user):
-    """Unknown intent -> existing safe escalation behavior."""
+async def test_unknown_intent_asks_for_clarification(async_client, auth_user):
+    """Unknown intent -> a clarifying question, and no ticket."""
     response = await async_client.post(
         "/api/chat",
         json={"message": "jkfldjsaklghdfksahgkfas"},
@@ -93,5 +93,5 @@ async def test_unknown_intent_escalation(async_client, auth_user):
     assert response.status_code == 200
     data = response.json()
     assert data["intent"] == "unknown"
-    assert data["status"] == "needs_escalation"
-    assert data["ticket_id"] is not None
+    assert data["status"] == "needs_clarification"
+    assert data["ticket_id"] is None

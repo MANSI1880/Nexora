@@ -1,8 +1,16 @@
-from pydantic import BaseModel, field_validator
-from typing import Optional
+from pydantic import BaseModel, StringConstraints, field_validator
+from typing import Annotated, Optional
 from datetime import datetime
 
 from app.models.ticket import TicketPriority, TicketStatus
+
+TITLE_MIN_LENGTH = 3
+TITLE_MAX_LENGTH = 200
+DESCRIPTION_MAX_LENGTH = 10_000
+
+# Request-side limits. Leading/trailing whitespace is stripped first, so "   " is empty.
+TicketTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=TITLE_MIN_LENGTH, max_length=TITLE_MAX_LENGTH)]
+TicketDescription = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=DESCRIPTION_MAX_LENGTH)]
 
 def _uppercase(value):
     # Clients previously could send any casing (e.g. "high"); keep accepting it.
@@ -12,14 +20,16 @@ class TicketBase(BaseModel):
     title: str
     description: str
 
-class TicketCreate(TicketBase):
+class TicketCreate(BaseModel):
+    title: TicketTitle
+    description: TicketDescription
     priority: Optional[TicketPriority] = TicketPriority.MEDIUM
 
     _normalize_priority = field_validator("priority", mode="before")(_uppercase)
 
 class TicketUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
+    title: Optional[TicketTitle] = None
+    description: Optional[TicketDescription] = None
     status: Optional[TicketStatus] = None
     priority: Optional[TicketPriority] = None
 

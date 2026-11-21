@@ -62,8 +62,9 @@ async def test_duplicate_registration(async_client):
     
     await async_client.post("/api/auth/register", json=payload)
     response2 = await async_client.post("/api/auth/register", json=payload)
-    assert response2.status_code == 400
-    assert response2.json()["detail"] in ["Username already registered", "Email already registered"]
+    # Generic conflict: the response no longer says whether the username or the email is taken.
+    assert response2.status_code == 409
+    assert response2.json()["detail"] == "Registration could not be completed with these details."
 
 @pytest.mark.db
 @pytest.mark.asyncio

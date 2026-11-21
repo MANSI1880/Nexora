@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { authApi } from '@/lib/auth';
+import { describeApiError } from '@/lib/apiErrors';
 import Link from 'next/link';
 
 export default function LoginPage() {
@@ -18,12 +19,12 @@ export default function LoginPage() {
     setError('');
 
     try {
-      const response = await authApi.login(username, password);
+      const response = await authApi.login(username.trim(), password);
       localStorage.setItem('token', response.access_token);
       router.push('/dashboard');
     } catch (err) {
-      const error = err as Error & { response?: { data?: { detail?: string } } };
-      setError(error.response?.data?.detail || 'Login failed. Please check your credentials.');
+      // 401 wrong credentials, 403 disabled account, 429 too many attempts.
+      setError(describeApiError(err, 'Login failed. Please check your credentials.').message);
     } finally {
       setLoading(false);
     }
@@ -42,7 +43,7 @@ export default function LoginPage() {
         </div>
         <form className="mt-8 space-y-6" onSubmit={handleLogin}>
           {error && (
-            <div className="bg-red-50 text-red-600 p-3 rounded-md text-sm text-center">
+            <div role="alert" className="bg-red-50 text-red-600 p-3 rounded-md text-sm text-center">
               {error}
             </div>
           )}

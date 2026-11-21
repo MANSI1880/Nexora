@@ -3,7 +3,10 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { authApi } from '@/lib/auth';
+import { describeApiError } from '@/lib/apiErrors';
 import Link from 'next/link';
+
+const MIN_PASSWORD_LENGTH = 12;
 
 export default function RegisterPage() {
   const [username, setUsername] = useState('');
@@ -22,8 +25,8 @@ export default function RegisterPage() {
       await authApi.register(username, email, password);
       router.push('/login');
     } catch (err) {
-      const error = err as Error & { response?: { data?: { detail?: string } } };
-      setError(error.response?.data?.detail || 'Registration failed. Please try again.');
+      // 422 field errors arrive as a list; 409 and 429 as messages.
+      setError(describeApiError(err, 'Registration failed. Please try again.').message);
     } finally {
       setLoading(false);
     }
@@ -42,7 +45,7 @@ export default function RegisterPage() {
         </div>
         <form className="mt-8 space-y-6" onSubmit={handleRegister}>
           {error && (
-            <div className="bg-red-50 text-red-600 p-3 rounded-md text-sm text-center">
+            <div role="alert" className="bg-red-50 text-red-600 p-3 rounded-md text-sm text-center">
               {error}
             </div>
           )}
@@ -80,6 +83,8 @@ export default function RegisterPage() {
                 name="password"
                 type="password"
                 required
+                minLength={MIN_PASSWORD_LENGTH}
+                aria-describedby="password-help"
                 className="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-b-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm"
                 placeholder="Password"
                 value={password}
@@ -87,6 +92,9 @@ export default function RegisterPage() {
               />
             </div>
           </div>
+          <p id="password-help" className="text-xs text-gray-500">
+            Use at least {MIN_PASSWORD_LENGTH} characters. Usernames may use letters, digits, &apos;.&apos;, &apos;_&apos; and &apos;-&apos;.
+          </p>
 
           <div>
             <button

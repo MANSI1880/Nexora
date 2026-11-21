@@ -43,7 +43,9 @@ def test_unknown_request(mock_route_intent):
     validated_response = ChatResponse(**result)
     
     assert validated_response.intent == "unknown"
-    assert validated_response.status == "needs_escalation"
+    # Uncertain intent asks a clarifying question instead of escalating.
+    assert validated_response.status == "needs_clarification"
+    assert validated_response.action is None
 
 @patch("app.agents.orchestrator.get_llm", MagicMock())
 @patch("app.agents.orchestrator.route_intent")

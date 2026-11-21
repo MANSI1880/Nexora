@@ -65,9 +65,22 @@ os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["ENVIRONMENT"] = "test"
 os.environ["JWT_SECRET"] = "nexora-test-suite-only-jwt-secret-not-used-anywhere-else"
+# Per-process counters reset before every test (reset_rate_limits below); the Postgres limiter
+# has its own tests (test_rate_limits.py), which select it explicitly.
+os.environ["RATE_LIMIT_BACKEND"] = "memory"
 if not LIVE_LLM:
     os.environ["GEMINI_API_KEY"] = ""
     os.environ.pop("GOOGLE_API_KEY", None)
+
+@pytest.fixture(autouse=True)
+def reset_rate_limits():
+    """Every test starts with empty rate-limit counters, so earlier tests can't trip later ones."""
+    from app.security.rate_limit import MemoryRateLimiter, get_rate_limiter
+
+    limiter = get_rate_limiter()
+    if isinstance(limiter, MemoryRateLimiter):
+        limiter.reset()
+    yield
 
 _real_getaddrinfo = socket.getaddrinfo
 

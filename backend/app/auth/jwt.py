@@ -2,7 +2,11 @@ import os
 from datetime import datetime, timedelta, timezone
 from jose import jwt
 
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+DEFAULT_JWT_ALGORITHM = "HS256"
+# Only HMAC algorithms are accepted: the app signs with a shared secret, and anything else
+# (e.g. "none" or an asymmetric algorithm fed a secret) must never be configurable.
+ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
+JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", DEFAULT_JWT_ALGORITHM)
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "30"))
 
 # JWT_SECRET must be configured explicitly in every environment, development included:
@@ -45,6 +49,19 @@ def get_jwt_secret() -> str:
     validate_jwt_secret(secret)
     return secret
 
+def get_jwt_algorithm() -> str:
+    algorithm = os.getenv("JWT_ALGORITHM", DEFAULT_JWT_ALGORITHM).strip()
+    if algorithm not in ALLOWED_JWT_ALGORITHMS:
+        raise ValueError(
+            f"JWT_ALGORITHM must be one of {sorted(ALLOWED_JWT_ALGORITHMS)}; got an unsupported value."
+        )
+    return algorithm
+
+def validate_jwt_config() -> None:
+    """Startup check: a strong secret and an allowed algorithm."""
+    validate_jwt_secret()
+    get_jwt_algorithm()
+
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
     if expires_delta:
@@ -53,5 +70,5 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
         expire = datetime.now(timezone.utc) + timedelta(minutes=JWT_EXPIRE_MINUTES)
 
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+    encoded_jwt = jwt.encode(to_encode, get_jwt_secret(), algorithm=get_jwt_algorithm())
     return encoded_jwt
