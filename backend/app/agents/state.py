@@ -9,6 +9,8 @@ class AgentState(TypedDict):
     # Intent classification
     intent: Optional[str]
     confidence: float
+    extracted_details: dict[str, str]
+    missing_info: List[str]
     
     # RAG
     retrieved_documents: List[dict]

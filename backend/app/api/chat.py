@@ -133,7 +133,9 @@ async def _get_recent_history_messages(db: AsyncSession, conversation_id: str, m
             if role == "user":
                 history.append(HumanMessage(content=content))
             elif role == "assistant":
-                history.append(AIMessage(content=content))
+                row_status = getattr(row, "status", None)
+                kwargs = {"status": row_status} if row_status else {}
+                history.append(AIMessage(content=content, additional_kwargs=kwargs))
         return history
     except Exception as exc:
         logger.warning("Error fetching history messages: %s", exc)

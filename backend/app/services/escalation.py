@@ -32,10 +32,19 @@ def _title(prefix: str, message: str) -> str:
     first_line = message.strip().splitlines()[0] if message.strip() else "IT request"
     return _clip(f"{prefix}: {first_line}", TITLE_MAX_LENGTH)
 
-def _description(message: str, assistant_response: str | None, action: str | None = None) -> str:
+def _description(
+    message: str,
+    assistant_response: str | None,
+    action: str | None = None,
+    extracted_details: dict | None = None,
+) -> str:
     parts = [f"Employee message:\n{message.strip()}"]
     if action:
         parts.append(f"Requested action: {action}")
+    if extracted_details:
+        details_str = ", ".join(f"{k}: {v}" for k, v in extracted_details.items() if v)
+        if details_str:
+            parts.append(f"Extracted details: {details_str}")
     if assistant_response:
         parts.append(f"Assistant response:\n{assistant_response.strip()}")
     return _clip("\n\n".join(parts), DESCRIPTION_MAX_LENGTH)
@@ -49,7 +58,12 @@ async def create_ticket_for_outcome(db: AsyncSession, user_id: int, message: str
     prefix = "Approval request" if status == TicketStatus.PENDING_APPROVAL else "Support request"
     ticket_in = TicketCreate(
         title=_title(f"{prefix} ({intent})", message),
-        description=_description(message, ai_result.get("response"), ai_result.get("action")),
+        description=_description(
+            message,
+            ai_result.get("response"),
+            ai_result.get("action"),
+            extracted_details=ai_result.get("extracted_details"),
+        ),
         priority=TicketPriority.MEDIUM,
     )
     return await ticket_service.create_ticket(
