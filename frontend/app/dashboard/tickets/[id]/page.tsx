@@ -3,11 +3,23 @@
 import React, { useEffect, useState } from 'react';
 import { ticketsApi } from '@/lib/tickets';
 import { canApproveTickets } from '@/lib/auth';
+import { describeApiError } from '@/lib/apiErrors';
 import { TicketResponse } from '@/types/api';
 import { Badge, BadgeColor } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import Link from 'next/link';
+
+// Staff status transitions strictly mirroring backend app/services/ticket.py
+const STAFF_STATUS_TRANSITIONS: Record<string, string[]> = {
+  OPEN: ['IN_PROGRESS', 'RESOLVED', 'CLOSED'],
+  IN_PROGRESS: ['OPEN', 'RESOLVED', 'CLOSED'],
+  APPROVED: ['IN_PROGRESS', 'RESOLVED', 'CLOSED'],
+  REJECTED: ['CLOSED'],
+  RESOLVED: ['OPEN', 'CLOSED'],
+  CLOSED: [],
+  PENDING_APPROVAL: [], // Handled by approval workflow endpoints only
+};
 
 export default function TicketDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const [ticket, setTicket] = useState<TicketResponse | null>(null);
@@ -16,6 +28,8 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
   const [isStaff, setIsStaff] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'approve' | 'reject' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [selectedStatus, setSelectedStatus] = useState<string>('');
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const unwrappedParams = React.use(params);
@@ -96,14 +110,35 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
       setTicket(updatedTicket);
       setConfirmAction(null);
     } catch (err: unknown) {
-      const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
-      const detailMsg = errorObj.response?.data?.detail || errorObj.message || 'Failed to process decision. Please try again.';
       setActionFeedback({
         type: 'error',
-        message: detailMsg,
+        message: describeApiError(err, 'Failed to process decision. Please try again.').message,
       });
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleStatusUpdate = async () => {
+    if (!ticket || !selectedStatus || isUpdatingStatus) return;
+    setIsUpdatingStatus(true);
+    setActionFeedback(null);
+
+    try {
+      const updatedTicket = await ticketsApi.update(ticket.id, { status: selectedStatus });
+      setTicket(updatedTicket);
+      setSelectedStatus('');
+      setActionFeedback({
+        type: 'success',
+        message: `Ticket #${ticket.id} status was successfully updated to ${formatStatus(updatedTicket.status)}.`,
+      });
+    } catch (err: unknown) {
+      setActionFeedback({
+        type: 'error',
+        message: describeApiError(err, 'Failed to update ticket status. Please try again.').message,
+      });
+    } finally {
+      setIsUpdatingStatus(false);
     }
   };
 
@@ -127,6 +162,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
   }
 
   const isPendingApproval = ticket.status.toUpperCase() === 'PENDING_APPROVAL';
+  const validNextStatuses = ticket ? (STAFF_STATUS_TRANSITIONS[ticket.status.toUpperCase()] || []) : [];
 
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-6">
@@ -272,6 +308,52 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
               </div>
             </div>
           )}
+        </Card>
+      )}
+
+      {/* Staff Status Update Card */}
+      {isStaff && !isPendingApproval && validNextStatuses.length > 0 && (
+        <Card className="p-6 border-blue-200 bg-blue-50/40 shadow-sm">
+          <div className="sm:flex sm:items-center sm:justify-between">
+            <div>
+              <div className="flex items-center space-x-2">
+                <span className="flex h-2.5 w-2.5 relative">
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-blue-600"></span>
+                </span>
+                <h3 className="text-base font-semibold text-gray-900">Update Ticket Status</h3>
+              </div>
+              <p className="mt-1 text-sm text-gray-600">
+                As IT Support / Administrator, you can update this ticket&apos;s lifecycle status.
+              </p>
+            </div>
+
+            <div className="mt-4 sm:mt-0 sm:ml-6 flex items-center space-x-3 shrink-0">
+              <label htmlFor="status-select" className="sr-only">Change Status</label>
+              <select
+                id="status-select"
+                value={selectedStatus}
+                onChange={(e) => setSelectedStatus(e.target.value)}
+                disabled={isUpdatingStatus}
+                className="block w-full sm:w-auto rounded-lg border-gray-300 shadow-sm text-sm focus:border-blue-500 focus:ring-blue-500 py-2 px-3 bg-white text-gray-900 disabled:opacity-50"
+              >
+                <option value="">Select new status...</option>
+                {validNextStatuses.map((st) => (
+                  <option key={st} value={st}>
+                    {formatStatus(st)}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                id="update-status-btn"
+                onClick={handleStatusUpdate}
+                disabled={!selectedStatus || isUpdatingStatus}
+                className="inline-flex items-center px-4 py-2 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+              >
+                {isUpdatingStatus ? 'Updating...' : 'Update Status'}
+              </button>
+            </div>
+          </div>
         </Card>
       )}
 

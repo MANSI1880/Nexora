@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { chatApi } from '@/lib/chat';
 import { describeApiError } from '@/lib/apiErrors';
 import { describeOutcome } from '@/lib/chatOutcome';
@@ -9,6 +10,7 @@ import { ChatResponse, ConversationSummary } from '@/types/api';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
+import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 
 const MAX_MESSAGE_LENGTH = 4000;
 
@@ -43,7 +45,11 @@ function TicketLink({ ticketId }: { ticketId: string }) {
   );
 }
 
-export default function ChatPage() {
+function ChatContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const conversationParam = searchParams.get('conversation');
+
   const [messages, setMessages] = useState<Message[]>([WELCOME_MESSAGE]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -52,6 +58,7 @@ export default function ChatPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const activeConvRef = useRef<string | null>(null);
   // Guards against double clicks before React re-renders the disabled button.
   const escalating = useRef(new Set<string>());
 
@@ -63,9 +70,29 @@ export default function ChatPage() {
     scrollToBottom();
   }, [messages]);
 
+  useEffect(() => {
+    activeConvRef.current = conversationId;
+  }, [conversationId]);
+
   const updateMessage = (id: string, patch: Partial<Message>) => {
     setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   };
+
+  const updateUrlConversation = useCallback(
+    (convId: string | null) => {
+      const currentParam = searchParams.get('conversation');
+      if (convId) {
+        if (currentParam !== convId) {
+          router.replace(`/dashboard/chat?conversation=${encodeURIComponent(convId)}`, { scroll: false });
+        }
+      } else {
+        if (currentParam) {
+          router.replace('/dashboard/chat', { scroll: false });
+        }
+      }
+    },
+    [router, searchParams]
+  );
 
   const refreshConversations = useCallback(async () => {
     try {
@@ -76,45 +103,64 @@ export default function ChatPage() {
     }
   }, []);
 
-  const loadConversation = async (convId: string) => {
-    if (convId === conversationId && messages.length > 1) return;
-    setIsLoadingHistory(true);
-    setShowHistory(false);
-    try {
-      const history = await chatApi.getHistory(convId);
-      setConversationId(convId);
-      if (history.length === 0) {
+  const loadConversation = useCallback(
+    async (convId: string) => {
+      setIsLoadingHistory(true);
+      setShowHistory(false);
+      try {
+        const history = await chatApi.getHistory(convId);
+        setConversationId(convId);
+        updateUrlConversation(convId);
+        if (history.length === 0) {
+          setMessages([WELCOME_MESSAGE]);
+          return;
+        }
+        const mapped: Message[] = history.map((item) => {
+          const isUser = item.role === 'user';
+          return {
+            id: String(item.id),
+            role: isUser ? 'user' : 'ai',
+            content: item.content,
+            metadata: !isUser
+              ? {
+                  response: item.content,
+                  intent: item.intent || 'unknown',
+                  confidence: item.confidence ?? 1.0,
+                  sources: item.sources || [],
+                  ticket_id: item.ticket_id,
+                  action: item.action,
+                  status: (item.status as ChatResponse['status']) || 'resolved',
+                  conversation_id: item.conversation_id,
+                }
+              : undefined,
+            escalation: { state: 'idle' },
+          };
+        });
+        setMessages(mapped);
+      } catch (err) {
+        console.error('Failed to load conversation history:', err);
+        // If that conversation no longer exists (404/error), gracefully clear query param and fall back to fresh chat
+        setConversationId(null);
         setMessages([WELCOME_MESSAGE]);
-        return;
+        updateUrlConversation(null);
+      } finally {
+        setIsLoadingHistory(false);
       }
-      const mapped: Message[] = history.map((item) => {
-        const isUser = item.role === 'user';
-        return {
-          id: String(item.id),
-          role: isUser ? 'user' : 'ai',
-          content: item.content,
-          metadata: !isUser
-            ? {
-                response: item.content,
-                intent: item.intent || 'unknown',
-                confidence: item.confidence ?? 1.0,
-                sources: item.sources || [],
-                ticket_id: item.ticket_id,
-                action: item.action,
-                status: (item.status as ChatResponse['status']) || 'resolved',
-                conversation_id: item.conversation_id,
-              }
-            : undefined,
-          escalation: { state: 'idle' },
-        };
-      });
-      setMessages(mapped);
-    } catch (err) {
-      console.error('Failed to load conversation history:', err);
-    } finally {
-      setIsLoadingHistory(false);
+    },
+    [updateUrlConversation]
+  );
+
+  // Sync active conversation with URL query param on mount and navigation changes
+  useEffect(() => {
+    if (conversationParam) {
+      if (conversationParam !== activeConvRef.current) {
+        loadConversation(conversationParam);
+      }
+    } else if (activeConvRef.current !== null) {
+      setConversationId(null);
+      setMessages([WELCOME_MESSAGE]);
     }
-  };
+  }, [conversationParam, loadConversation]);
 
   useEffect(() => {
     let isMounted = true;
@@ -135,6 +181,7 @@ export default function ChatPage() {
     setConversationId(null);
     setMessages([WELCOME_MESSAGE]);
     setShowHistory(false);
+    updateUrlConversation(null);
   };
 
   const handleDeleteConversation = async (convId: string, e: React.MouseEvent) => {
@@ -175,6 +222,7 @@ export default function ChatPage() {
 
       if (response.conversation_id && response.conversation_id !== conversationId) {
         setConversationId(response.conversation_id);
+        updateUrlConversation(response.conversation_id);
         refreshConversations();
       }
 
@@ -260,7 +308,11 @@ export default function ChatPage() {
               return (
                 <div
                   key={conv.id}
-                  onClick={() => loadConversation(conv.id)}
+                  onClick={() => {
+                    if (conv.id !== conversationId) {
+                      loadConversation(conv.id);
+                    }
+                  }}
                   className={`group flex items-center justify-between px-3 py-2.5 rounded-lg text-xs cursor-pointer transition-colors ${
                     isSelected
                       ? 'bg-blue-100/70 text-blue-900 font-medium'
@@ -436,5 +488,19 @@ export default function ChatPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function ChatPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-[calc(100vh-4rem)] items-center justify-center bg-white">
+          <LoadingSpinner />
+        </div>
+      }
+    >
+      <ChatContent />
+    </Suspense>
   );
 }
