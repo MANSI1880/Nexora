@@ -11,7 +11,10 @@ from app.agents.router import (
 )
 from app.agents.errors import AIUnavailableError, AI_UNAVAILABLE_STATUS, LLM_ERROR, NOT_CONFIGURED
 from app.agents.gemini import get_gemini_api_key, gemini_max_retries, gemini_timeout_seconds
-from app.rag.retriever import answer_from_documents, document_title, no_match_result, retrieve_relevant
+from app.rag.retriever import (
+    answer_from_documents, document_title, no_match_result, retrieve_relevant,
+    rewrite_query_for_retrieval,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -156,13 +159,21 @@ def count_consecutive_clarifications(history: list | None) -> int:
 
 def rag_node(state: AgentState):
     try:
-        docs = retrieve_relevant(state["user_message"])
+        history = state.get("conversation_history", [])
+        rewrite_llm = None
+        if history:
+            try:
+                rewrite_llm = get_llm()
+            except Exception:
+                rewrite_llm = None
+        search_query = rewrite_query_for_retrieval(state["user_message"], history, rewrite_llm)
+        docs = retrieve_relevant(search_query)
         if not docs:
             # Nothing relevant: no LLM call, and no ticket (the employee can still escalate).
             result = no_match_result()
         else:
             result = answer_from_documents(
-                state["user_message"], docs, get_llm(), history=state.get("conversation_history", [])
+                state["user_message"], docs, get_llm(), history=history
             )
     except AIUnavailableError as exc:
         return ai_unavailable(exc.reason)

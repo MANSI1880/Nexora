@@ -21,6 +21,10 @@ env/
 venv/
 *.sqlite3
 
+# Vector database
+chroma_db/
+backend/chroma_db/
+
 # OS
 .DS_Store
 Thumbs.db
