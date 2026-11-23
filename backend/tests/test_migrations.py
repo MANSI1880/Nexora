@@ -302,11 +302,13 @@ def test_migrations_upgrade_downgrade_upgrade_on_a_fresh_database():
 
     try:
         alembic("upgrade", "head")
-        assert has_table("rate_limit_counters") and has_table("tickets")
+        assert has_table("rate_limit_counters") and has_table("tickets") and has_table("conversations")
+        alembic("downgrade", "-1")
+        assert not has_table("conversations") and has_table("rate_limit_counters") and has_table("tickets")
         alembic("downgrade", "-1")
         assert not has_table("rate_limit_counters") and has_table("tickets")
         alembic("upgrade", "head")
-        assert has_table("rate_limit_counters")
+        assert has_table("rate_limit_counters") and has_table("conversations")
         head = ScriptDirectory.from_config(isolation_guard.alembic_config()).get_current_head()
         assert asyncio.run(pg_fetchval(fresh_dsn, "SELECT version_num FROM alembic_version")) == head
     finally:

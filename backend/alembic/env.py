@@ -28,6 +28,7 @@ load_dotenv()
 from app.models import Base
 from app.database.config import resolve_database_url
 from app.database.migration_lock import acquire_migration_lock
+from sqlalchemy.engine import make_url
 
 target_metadata = Base.metadata
 # Same rules as the app: DATABASE_URL normally, a validated local TEST_DATABASE_URL in tests.
@@ -76,11 +77,32 @@ async def run_async_migrations() -> None:
     and associate a connection with the context.
 
     """
+    if sys.platform == "win32":
+        import socket
+        loop = asyncio.get_running_loop()
+        orig_getaddrinfo = loop.getaddrinfo
+
+        async def ipv4_first_getaddrinfo(host, port, *args, **kwargs):
+            res = await orig_getaddrinfo(host, port, *args, **kwargs)
+            return sorted(res, key=lambda x: 0 if x[0] == socket.AF_INET else 1)
+
+        loop.getaddrinfo = ipv4_first_getaddrinfo
+
+    url_str = config.get_main_option("sqlalchemy.url")
+    connect_args = {}
+    if url_str:
+        parsed_url = make_url(url_str)
+        if "timeout" in parsed_url.query:
+            try:
+                connect_args["timeout"] = float(parsed_url.query["timeout"])
+            except ValueError:
+                pass
 
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
 
     async with connectable.connect() as connection:

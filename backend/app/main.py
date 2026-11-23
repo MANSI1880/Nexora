@@ -25,6 +25,20 @@ def get_cors_origins(cors_env: str | None = None) -> list[str]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import sys
+    if sys.platform == "win32":
+        import asyncio
+        import socket
+        try:
+            loop = asyncio.get_running_loop()
+            orig = loop.getaddrinfo
+            async def ipv4_first(host, port, *args, **kwargs):
+                res = await orig(host, port, *args, **kwargs)
+                return sorted(res, key=lambda x: 0 if x[0] == socket.AF_INET else 1)
+            loop.getaddrinfo = ipv4_first
+        except RuntimeError:
+            pass
+
     validate_jwt_config()
     validate_rate_limit_config()
     trusted_proxies()  # a malformed TRUSTED_PROXIES fails startup instead of every request
