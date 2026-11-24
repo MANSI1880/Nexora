@@ -49,4 +49,6 @@ def resolve_database_url() -> str:
     """
     if is_test_process():
         return validate_test_database_url(os.getenv("TEST_DATABASE_URL") or DEFAULT_TEST_DATABASE_URL)
-    return os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+    raw_url = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+    from app.database.tunnel import ensure_tunnel_if_needed
+    return ensure_tunnel_if_needed(raw_url)
