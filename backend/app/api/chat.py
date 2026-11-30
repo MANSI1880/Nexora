@@ -51,6 +51,15 @@ def parse_sources(raw: str | None) -> list[str]:
     except Exception:
         return [raw]
 
+async def _extract_scalars(scalars, method: str = "all"):
+    fn = getattr(scalars, method, None)
+    if callable(fn):
+        res = fn()
+        if asyncio.iscoroutine(res):
+            return await res
+        return res
+    return [] if method == "all" else None
+
 async def _get_user_conversation(db: AsyncSession, conversation_id: str, user_id: int) -> Optional[Conversation]:
     try:
         res = await db.execute(
@@ -62,10 +71,7 @@ async def _get_user_conversation(db: AsyncSession, conversation_id: str, user_id
         scalars = res.scalars()
         if asyncio.iscoroutine(scalars):
             scalars = await scalars
-        first_fn = getattr(scalars, "first", None)
-        if callable(first_fn):
-            val = first_fn()
-            return (await val) if asyncio.iscoroutine(val) else val
+        return await _extract_scalars(scalars, "first")
     except Exception as exc:
         logger.warning("Error fetching conversation %s: %s", conversation_id, exc)
     return None
@@ -81,8 +87,7 @@ async def _get_duplicate_reply(db: AsyncSession, conversation_id: str, client_me
         scalars = res.scalars()
         if asyncio.iscoroutine(scalars):
             scalars = await scalars
-        first_fn = getattr(scalars, "first", None)
-        user_msg = (await first_fn()) if callable(first_fn) and asyncio.iscoroutine(first_fn()) else (first_fn() if callable(first_fn) else None)
+        user_msg = await _extract_scalars(scalars, "first")
         if user_msg and hasattr(user_msg, "id"):
             reply_res = await db.execute(
                 select(ChatMessage).where(
@@ -94,8 +99,7 @@ async def _get_duplicate_reply(db: AsyncSession, conversation_id: str, client_me
             r_scalars = reply_res.scalars()
             if asyncio.iscoroutine(r_scalars):
                 r_scalars = await r_scalars
-            r_first = getattr(r_scalars, "first", None)
-            reply = (await r_first()) if callable(r_first) and asyncio.iscoroutine(r_first()) else (r_first() if callable(r_first) else None)
+            reply = await _extract_scalars(r_scalars, "first")
             if reply and hasattr(reply, "content"):
                 return ChatResponse(
                     response=reply.content,
@@ -122,8 +126,7 @@ async def _get_recent_history_messages(db: AsyncSession, conversation_id: str, m
         scalars = res.scalars()
         if asyncio.iscoroutine(scalars):
             scalars = await scalars
-        all_fn = getattr(scalars, "all", None)
-        rows = (await all_fn()) if callable(all_fn) and asyncio.iscoroutine(all_fn()) else (all_fn() if callable(all_fn) else [])
+        rows = await _extract_scalars(scalars, "all")
         if not rows or not isinstance(rows, (list, tuple)):
             return []
         history = []
@@ -150,7 +153,7 @@ async def _persist_chat_turn(
     client_message_id: Optional[str] = None
 ) -> Optional[str]:
     try:
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         if not conversation or not hasattr(conversation, "id"):
             conversation = Conversation(
                 id=str(uuid.uuid4()),
@@ -269,8 +272,7 @@ async def list_conversations(
     scalars = result.scalars()
     if asyncio.iscoroutine(scalars):
         scalars = await scalars
-    all_fn = getattr(scalars, "all", None)
-    conversations = (await all_fn()) if callable(all_fn) and asyncio.iscoroutine(all_fn()) else (all_fn() if callable(all_fn) else [])
+    conversations = await _extract_scalars(scalars, "all")
 
     summaries = []
     for conv in conversations:
@@ -288,8 +290,7 @@ async def list_conversations(
         l_scalars = last_res.scalars()
         if asyncio.iscoroutine(l_scalars):
             l_scalars = await l_scalars
-        l_first = getattr(l_scalars, "first", None)
-        last_msg = (await l_first()) if callable(l_first) and asyncio.iscoroutine(l_first()) else (l_first() if callable(l_first) else None)
+        last_msg = await _extract_scalars(l_scalars, "first")
         if not isinstance(last_msg, str):
             last_msg = None
 
@@ -326,8 +327,7 @@ async def get_chat_history(
     scalars = result.scalars()
     if asyncio.iscoroutine(scalars):
         scalars = await scalars
-    all_fn = getattr(scalars, "all", None)
-    rows = (await all_fn()) if callable(all_fn) and asyncio.iscoroutine(all_fn()) else (all_fn() if callable(all_fn) else [])
+    rows = await _extract_scalars(scalars, "all")
 
     items = []
     for row in rows:
