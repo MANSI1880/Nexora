@@ -18,6 +18,20 @@ export interface ChatRequest {
 // Only "escalated" (OPEN) and "pending_approval" (PENDING_APPROVAL) come with a ticket.
 export type ChatStatus = 'resolved' | 'needs_clarification' | 'no_match' | 'escalated' | 'pending_approval';
 
+export interface RetrievedDocTrace {
+  source: string;
+  title: string;
+  score?: number | null;
+}
+
+export interface AgentTrace {
+  rewritten_query?: string | null;
+  detected_intent: string;
+  retrieved_docs: RetrievedDocTrace[];
+  extracted_slots: Record<string, string>;
+  governance_action: string;
+}
+
 export interface ChatResponse {
   response: string;
   intent: string;
@@ -27,6 +41,30 @@ export interface ChatResponse {
   action?: string | null;
   status: ChatStatus;
   conversation_id?: string;
+  agent_trace?: AgentTrace | null;
+}
+
+export interface KbDocumentItem {
+  source: string;
+  title: string;
+  chunk_count: number;
+  file_type: string;
+  uploaded: boolean;
+}
+
+export interface KbDocumentsResponse {
+  documents: KbDocumentItem[];
+  total_documents: number;
+  total_chunks: number;
+}
+
+export interface KbUploadResponse {
+  filename: string;
+  title: string;
+  file_type: string;
+  chunk_count: number;
+  status: string;
+  message: string;
 }
 
 export interface ChatMessageItem {
@@ -42,6 +80,7 @@ export interface ChatMessageItem {
   action?: string | null;
   client_message_id?: string | null;
   created_at?: string | null;
+  agent_trace?: AgentTrace | null;
 }
 
 export interface ConversationSummary {

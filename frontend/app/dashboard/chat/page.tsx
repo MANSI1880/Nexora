@@ -1,18 +1,21 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { chatApi } from '@/lib/chat';
+import { getUserSession, recordSelfRaisedTicket, UserSession } from '@/lib/auth';
 import { describeApiError } from '@/lib/apiErrors';
 import { describeOutcome } from '@/lib/chatOutcome';
-import { ChatResponse, ConversationSummary } from '@/types/api';
+import { AgentTrace, ChatResponse, ConversationSummary } from '@/types/api';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 
 const MAX_MESSAGE_LENGTH = 4000;
+const emptySubscribe = () => () => {};
+const SERVER_SESSION: UserSession = { username: '', role: 'user' };
 
 type EscalationState =
   | { state: 'idle' }
@@ -37,6 +40,113 @@ const WELCOME_MESSAGE: Message = {
   content: 'Hello! I am Nexora, your AI IT Service Desk agent. How can I help you today?',
 };
 
+const GOVERNANCE_LABELS: Record<string, string> = {
+  grounded_answer: 'Grounded RAG Answer',
+  no_kb_match: 'No KB Match (Escalation Offered)',
+  slot_prompt: 'Slot-Filling Clarification',
+  clarification_prompt: 'Intent Clarification Prompt',
+  pending_approval_ticket_created: 'Pending Approval Ticket Created',
+  escalation_ticket_created: 'Support Ticket Created',
+};
+
+function AgentXRayPanel({ trace, confidence }: { trace: AgentTrace; confidence: number }) {
+  const slots = Object.entries(trace.extracted_slots || {}).filter(([, v]) => Boolean(v));
+  const govLabel = GOVERNANCE_LABELS[trace.governance_action] || trace.governance_action;
+
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-2.5">
+      <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+        <span className="font-semibold text-slate-800 uppercase tracking-wider text-[10px]">
+          Multi-Agent Execution Trace
+        </span>
+        <span className="text-[10px] font-mono text-blue-600">LangGraph Pipeline</span>
+      </div>
+
+      {/* Step 1: Intent Routing */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+        <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">1. Intent Router:</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[11px] font-medium">
+            {trace.detected_intent}
+          </span>
+          <span className="text-[11px] text-slate-500 tabular-nums">({Math.round(confidence * 100)}% confidence)</span>
+        </div>
+      </div>
+
+      {/* Step 2: Query Rewriting */}
+      {trace.rewritten_query && (
+        <div className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-2">
+          <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">2. Search Query:</span>
+          <span className="font-mono text-[11px] bg-white text-slate-800 px-2 py-0.5 rounded border border-slate-200 break-words">
+            &ldquo;{trace.rewritten_query}&rdquo;
+          </span>
+        </div>
+      )}
+
+      {/* Step 3: ChromaDB Retrieval */}
+      <div className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-2">
+        <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">3. ChromaDB RAG:</span>
+        {trace.retrieved_docs && trace.retrieved_docs.length > 0 ? (
+          <ul className="flex-1 space-y-1">
+            {trace.retrieved_docs.map((doc, idx) => (
+              <li
+                key={`${doc.source}-${idx}`}
+                className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded px-2 py-1"
+              >
+                <div className="truncate">
+                  <span className="font-medium text-slate-800">{doc.title}</span>
+                  {doc.source && doc.source !== doc.title && (
+                    <span className="ml-1.5 text-[10px] font-mono text-slate-400">({doc.source})</span>
+                  )}
+                </div>
+                {typeof doc.score === 'number' && (
+                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-semibold tabular-nums">
+                    {Math.round(doc.score * 100)}% match
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <span className="text-[11px] text-slate-400 italic">
+            {trace.rewritten_query ? 'No chunks met relevance threshold' : 'Retrieval skipped for this route'}
+          </span>
+        )}
+      </div>
+
+      {/* Step 4: Extracted Slots */}
+      {slots.length > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+          <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">4. Slots Filled:</span>
+          <div className="flex flex-wrap gap-1.5">
+            {slots.map(([key, val]) => (
+              <span
+                key={key}
+                className="inline-flex items-center px-2 py-0.5 rounded bg-white text-slate-700 border border-slate-200 text-[11px] font-mono"
+              >
+                {key}: <strong className="ml-1 font-semibold text-slate-900">{val}</strong>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Step 5: Governance Action */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+        <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">
+          {slots.length > 0 ? '5.' : '4.'} Governance:
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-medium">
+            {govLabel}
+          </span>
+          <span className="text-[10px] font-mono text-slate-400">{trace.governance_action}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TicketLink({ ticketId }: { ticketId: string }) {
   return (
     <Link href={`/dashboard/tickets/${ticketId}`} className="font-medium text-blue-700 hover:underline">
@@ -49,6 +159,11 @@ function ChatContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const conversationParam = searchParams.get('conversation');
+  const session = useSyncExternalStore(
+    emptySubscribe,
+    () => getUserSession(),
+    () => SERVER_SESSION
+  );
 
   const [messages, setMessages] = useState<Message[]>([WELCOME_MESSAGE]);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -57,7 +172,12 @@ function ChatContent() {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const toggleTrace = (messageId: string) => {
+    setExpandedTraces((prev) => ({ ...prev, [messageId]: !prev[messageId] }));
+  };
   const activeConvRef = useRef<string | null>(null);
   // Guards against double clicks before React re-renders the disabled button.
   const escalating = useRef(new Set<string>());
@@ -131,6 +251,13 @@ function ChatContent() {
                   action: item.action,
                   status: (item.status as ChatResponse['status']) || 'resolved',
                   conversation_id: item.conversation_id,
+                  agent_trace: item.agent_trace ?? {
+                    rewritten_query: null,
+                    detected_intent: item.intent || 'unknown',
+                    retrieved_docs: (item.sources || []).map((s) => ({ source: s, title: s, score: null })),
+                    extracted_slots: {},
+                    governance_action: item.status || 'resolved',
+                  },
                 }
               : undefined,
             escalation: { state: 'idle' },
@@ -226,6 +353,10 @@ function ChatContent() {
         refreshConversations();
       }
 
+      if (response.ticket_id) {
+        recordSelfRaisedTicket(response.ticket_id, session.username);
+      }
+
       const aiMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: 'ai',
@@ -257,6 +388,7 @@ function ChatContent() {
     updateMessage(message.id, { escalation: { state: 'creating' } });
     try {
       const result = await chatApi.escalate(message.requestMessage, message.content);
+      recordSelfRaisedTicket(result.ticket_id, session.username);
       updateMessage(message.id, { escalation: { state: 'created', ticketId: result.ticket_id } });
     } catch (err) {
       updateMessage(message.id, {
@@ -270,14 +402,14 @@ function ChatContent() {
   const activeTitle = conversations.find((c) => c.id === conversationId)?.title;
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] bg-white max-w-6xl mx-auto border-x border-gray-200 shadow-sm overflow-hidden">
+    <div className="flex h-[calc(100vh-3rem)] bg-white max-w-6xl mx-auto md:border-x border-slate-200 shadow-none overflow-hidden">
       {/* Conversation Sidebar (Collapsible on mobile) */}
       <aside
         className={`${
           showHistory ? 'block' : 'hidden'
-        } md:flex flex-col w-72 border-r border-gray-200 bg-gray-50/70 shrink-0 z-20`}
+        } md:flex flex-col w-72 border-r border-slate-200 bg-slate-50 shrink-0 z-20`}
       >
-        <div className="p-3 border-b border-gray-200 flex items-center justify-between">
+        <div className="p-3 border-b border-slate-200 flex items-center justify-between">
           <Button
             type="button"
             variant="primary"
@@ -289,7 +421,7 @@ function ChatContent() {
           </Button>
           <button
             onClick={() => setShowHistory(false)}
-            className="md:hidden ml-2 p-1 text-gray-500 hover:text-gray-700"
+            className="md:hidden ml-2 p-1 text-slate-500 hover:text-slate-700"
             aria-label="Close conversation list"
           >
             &times;
@@ -297,11 +429,11 @@ function ChatContent() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          <div className="px-2 py-1 text-xs font-semibold text-gray-500 uppercase tracking-wider">
+          <div className="px-2 py-1 text-xs font-semibold text-slate-500 uppercase tracking-wider">
             Recent Chats
           </div>
           {conversations.length === 0 ? (
-            <p className="px-3 py-4 text-xs text-gray-400 text-center">No past conversations</p>
+            <p className="px-3 py-4 text-xs text-slate-400 text-center">No past conversations</p>
           ) : (
             conversations.map((conv) => {
               const isSelected = conv.id === conversationId;
@@ -315,13 +447,13 @@ function ChatContent() {
                   }}
                   className={`group flex items-center justify-between px-3 py-2.5 rounded-lg text-xs cursor-pointer transition-colors ${
                     isSelected
-                      ? 'bg-blue-100/70 text-blue-900 font-medium'
-                      : 'hover:bg-gray-200/60 text-gray-700'
+                      ? 'bg-blue-50 text-blue-900 border border-blue-200 font-medium'
+                      : 'hover:bg-slate-200/60 text-slate-700'
                   }`}
                 >
                   <div className="truncate mr-2 flex-1">
                     <p className="truncate font-medium">{conv.title || 'Support Session'}</p>
-                    <p className="text-[10px] text-gray-500 truncate">
+                    <p className="text-[10px] text-slate-500 truncate">
                       {new Date(conv.updated_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}
                     </p>
                   </div>
@@ -329,7 +461,7 @@ function ChatContent() {
                     type="button"
                     title="Delete chat"
                     onClick={(e) => handleDeleteConversation(conv.id, e)}
-                    className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-600 transition-opacity p-1"
+                    className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-600 transition-opacity p-1"
                   >
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -345,12 +477,12 @@ function ChatContent() {
       {/* Main Chat Area */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
         {/* Chat Header Bar */}
-        <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between bg-white shrink-0">
+        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
           <div className="flex items-center space-x-2 truncate">
             <button
               type="button"
               onClick={() => setShowHistory(!showHistory)}
-              className="md:hidden p-1.5 rounded-md text-gray-500 hover:bg-gray-100"
+              className="md:hidden p-1.5 rounded-md text-slate-500 hover:bg-slate-100"
               aria-label="Toggle conversations"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -358,10 +490,10 @@ function ChatContent() {
               </svg>
             </button>
             <div className="truncate">
-              <h2 className="text-sm font-semibold text-gray-900 truncate">
+              <h2 className="text-sm font-semibold text-slate-900 truncate">
                 {activeTitle || 'Nexora IT Support Desk'}
               </h2>
-              <p className="text-xs text-gray-500">Autonomous IT Service Desk</p>
+              <p className="text-xs text-slate-500">Autonomous IT Service Desk</p>
             </div>
           </div>
           <Button
@@ -375,9 +507,9 @@ function ChatContent() {
         </div>
 
         {/* Message Stream */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6" aria-live="polite">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 bg-white" aria-live="polite">
           {isLoadingHistory ? (
-            <div className="flex justify-center items-center h-32 text-xs text-gray-500">
+            <div className="flex justify-center items-center h-32 text-xs text-slate-500">
               Loading conversation history...
             </div>
           ) : (
@@ -395,7 +527,7 @@ function ChatContent() {
                         ? 'bg-blue-600 text-white rounded-br-none'
                         : message.isError
                           ? 'bg-red-50 text-red-800 border border-red-200 rounded-bl-none'
-                          : 'bg-gray-100 text-gray-900 rounded-bl-none'
+                          : 'bg-slate-100 text-slate-900 rounded-bl-none'
                     }`}
                   >
                     <div className="whitespace-pre-wrap text-sm leading-relaxed">
@@ -403,21 +535,21 @@ function ChatContent() {
                     </div>
 
                     {message.metadata && outcome && message.role === 'ai' && (
-                      <div className="mt-3 pt-3 border-t border-gray-200 space-y-2 text-xs">
+                      <div className="mt-3 pt-3 border-t border-slate-200 space-y-2 text-xs">
                         <div className="flex flex-wrap gap-2">
                           <Badge color={outcome.color}>{outcome.label}</Badge>
                           <Badge color="gray">{Math.round(message.metadata.confidence * 100)}% confidence</Badge>
                         </div>
 
                         {message.metadata.ticket_id && (
-                          <Card className="mt-2 bg-white/80 p-2 text-gray-800">
+                          <Card className="mt-2 bg-white p-2.5 text-slate-800">
                             <TicketLink ticketId={message.metadata.ticket_id} />
-                            {outcome.ticketNote && <span className="block mt-1 text-gray-600">{outcome.ticketNote}</span>}
+                            {outcome.ticketNote && <span className="block mt-1 text-slate-600">{outcome.ticketNote}</span>}
                           </Card>
                         )}
 
-                        {message.metadata.sources && message.metadata.sources.length > 0 && (
-                          <div className="mt-2 text-gray-500">
+                        {!message.metadata.agent_trace && message.metadata.sources && message.metadata.sources.length > 0 && (
+                          <div className="mt-2 text-slate-500">
                             <span className="font-medium">Sources: </span>
                             {message.metadata.sources.join(', ')}
                           </div>
@@ -426,7 +558,7 @@ function ChatContent() {
                         {outcome.canCreateTicket && !message.metadata.ticket_id && escalation && (
                           <div className="mt-2">
                             {escalation.state === 'created' ? (
-                              <Card className="bg-white/80 p-2 text-gray-800">
+                              <Card className="bg-white p-2.5 text-slate-800">
                                 <TicketLink ticketId={escalation.ticketId} /> opened. IT support will follow up.
                               </Card>
                             ) : (
@@ -448,6 +580,37 @@ function ChatContent() {
                             )}
                           </div>
                         )}
+
+                        {message.metadata.agent_trace && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => toggleTrace(message.id)}
+                              aria-expanded={Boolean(expandedTraces[message.id])}
+                              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-700 hover:text-blue-900 transition-colors py-0.5 cursor-pointer"
+                            >
+                              <svg className="w-3.5 h-3.5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
+                              </svg>
+                              <span>Agent X-Ray</span>
+                              <svg
+                                className={`w-3 h-3 transition-transform ${expandedTraces[message.id] ? 'rotate-180' : ''}`}
+                                fill="none"
+                                viewBox="0 0 24 24"
+                                stroke="currentColor"
+                              >
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                              </svg>
+                            </button>
+
+                            {expandedTraces[message.id] && (
+                              <AgentXRayPanel
+                                trace={message.metadata.agent_trace}
+                                confidence={message.metadata.confidence}
+                              />
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -457,10 +620,10 @@ function ChatContent() {
           )}
           {isLoading && (
             <div className="flex justify-start" role="status" aria-label="Nexora is replying">
-              <div className="bg-gray-100 rounded-lg px-4 py-3 rounded-bl-none flex space-x-2">
-                <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></div>
-                <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-75"></div>
-                <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-150"></div>
+              <div className="bg-slate-100 rounded-lg px-4 py-3 rounded-bl-none flex space-x-2">
+                <div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce"></div>
+                <div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce delay-75"></div>
+                <div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce delay-150"></div>
               </div>
             </div>
           )}
@@ -468,7 +631,7 @@ function ChatContent() {
         </div>
 
         {/* Input Bar */}
-        <div className="p-4 bg-white border-t border-gray-200">
+        <div className="p-4 bg-white border-t border-slate-200">
           <form onSubmit={handleSubmit} className="flex space-x-4">
             <label htmlFor="chat-message" className="sr-only">Describe your IT issue</label>
             <input
@@ -476,9 +639,10 @@ function ChatContent() {
               type="text"
               value={input}
               maxLength={MAX_MESSAGE_LENGTH}
+              autoComplete="off"
               onChange={(e) => setInput(e.target.value)}
               placeholder="Type your issue here..."
-              className="flex-1 appearance-none block w-full px-4 py-3 border border-gray-300 rounded-lg shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
+              className="flex-1 appearance-none block w-full px-4 py-2.5 border border-slate-200 rounded-md bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 sm:text-sm"
               disabled={isLoading || isLoadingHistory}
             />
             <Button type="submit" isLoading={isLoading} disabled={isLoadingHistory} className="px-6 py-3 shrink-0">

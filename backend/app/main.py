@@ -8,6 +8,7 @@ from sqlalchemy import text
 from app.api.auth import router as auth_router
 from app.api.tickets import router as tickets_router
 from app.api.chat import router as chat_router
+from app.api.kb import router as kb_router
 from app.auth.jwt import validate_jwt_config
 from app.database.connection import AsyncSessionLocal
 from app.security.client_ip import trusted_proxies
@@ -78,6 +79,7 @@ async def rate_limiter_unavailable_handler(request, exc: RateLimiterUnavailable)
 app.include_router(auth_router)
 app.include_router(tickets_router)
 app.include_router(chat_router)
+app.include_router(kb_router)
 
 @app.get("/")
 def read_root():

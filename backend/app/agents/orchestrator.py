@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 from typing import Any
 from langgraph.graph import StateGraph, END
 from langchain_core.prompts import ChatPromptTemplate
@@ -10,7 +11,12 @@ from app.agents.router import (
     intent_confidence_threshold, route_intent,
 )
 from app.agents.errors import AIUnavailableError, AI_UNAVAILABLE_STATUS, LLM_ERROR, NOT_CONFIGURED
-from app.agents.gemini import get_gemini_api_key, gemini_max_retries, gemini_timeout_seconds
+from app.agents.gemini import (
+    extract_text_content as _extract_text_content,
+    gemini_max_retries,
+    gemini_timeout_seconds,
+    get_gemini_api_key,
+)
 from app.rag.retriever import (
     answer_from_documents, document_title, no_match_result, retrieve_relevant,
     rewrite_query_for_retrieval,
@@ -107,7 +113,8 @@ def generate_clarification_question(
             "missing_directive": missing_directive,
             "history_text": history_text,
         })
-        text = result.content.strip() if hasattr(result, "content") else str(result).strip()
+        raw_content = result.content if hasattr(result, "content") else result
+        text = _extract_text_content(raw_content).strip()
         if text and len(text) >= 10:
             return text
     except Exception:
@@ -171,16 +178,20 @@ def rag_node(state: AgentState):
         if not docs:
             # Nothing relevant: no LLM call, and no ticket (the employee can still escalate).
             result = no_match_result()
+            gov_action = "no_kb_match"
         else:
             result = answer_from_documents(
                 state["user_message"], docs, get_llm(), history=history
             )
+            gov_action = "grounded_answer"
     except AIUnavailableError as exc:
         return ai_unavailable(exc.reason)
     return {
         "generated_answer": result["answer"],
         "retrieved_documents": result["sources"],
-        "final_status": result["status"]
+        "final_status": result["status"],
+        "rewritten_query": search_query,
+        "governance_action": gov_action,
     }
 
 def action_node(state: AgentState):
@@ -195,13 +206,15 @@ def action_node(state: AgentState):
         ),
         "requested_action": state.get("intent"),
         "approval_requirement": True,
-        "final_status": "pending_approval"
+        "final_status": "pending_approval",
+        "governance_action": "pending_approval_ticket_created",
     }
 
 def escalate_node(state: AgentState):
     return {
         "generated_answer": "I've opened a support ticket for you. IT support will follow up.",
-        "final_status": "escalated"
+        "final_status": "escalated",
+        "governance_action": "escalation_ticket_created",
     }
 
 def clarify_node(state: AgentState):
@@ -223,9 +236,15 @@ def clarify_node(state: AgentState):
                     break
         else:
             question = CLARIFICATION_QUESTION
+    gov_action = (
+        "slot_prompt"
+        if (state.get("intent") in PRIVILEGED_ACTION_INTENTS and state.get("missing_info"))
+        else "clarification_prompt"
+    )
     return {
         "generated_answer": question,
-        "final_status": "needs_clarification"
+        "final_status": "needs_clarification",
+        "governance_action": gov_action,
     }
 
 def route_after_intent(state: AgentState):
@@ -291,12 +310,14 @@ def process_chat_request(message: str, conversation_history: list | None = None)
         "confidence": 0.0,
         "extracted_details": {},
         "missing_info": [],
+        "rewritten_query": None,
         "retrieved_documents": [],
         "generated_answer": "",
         "requested_action": None,
         "ticket_info": None,
         "approval_requirement": False,
         "final_status": "processing",
+        "governance_action": None,
         "error": None
     }
 
@@ -308,19 +329,61 @@ def process_chat_request(message: str, conversation_history: list | None = None)
 
     # Titles only: server file paths never leave the API.
     sources = []
+    retrieved_docs = []
     for doc in result.get("retrieved_documents", []):
-        title = document_title(doc)
+        if isinstance(doc, str):
+            title = doc
+            source_name = doc
+            score_val = None
+        else:
+            title = document_title(doc)
+            metadata = getattr(doc, "metadata", None) or (doc.get("metadata", {}) if isinstance(doc, dict) else {})
+            raw_source = str(metadata.get("source", ""))
+            source_name = Path(raw_source).name if raw_source else title
+            raw_score = metadata.get("score")
+            score_val = round(float(raw_score), 4) if isinstance(raw_score, (int, float)) else None
         if title not in sources:
             sources.append(title)
+        retrieved_docs.append({
+            "source": source_name,
+            "title": title,
+            "score": score_val,
+        })
+
+    final_status = result.get("final_status", "resolved")
+    governance_action = result.get("governance_action")
+    if not governance_action:
+        if final_status == "resolved":
+            governance_action = "grounded_answer"
+        elif final_status == "no_match":
+            governance_action = "no_kb_match"
+        elif final_status == "pending_approval":
+            governance_action = "pending_approval_ticket_created"
+        elif final_status == "escalated":
+            governance_action = "escalation_ticket_created"
+        elif final_status == "needs_clarification":
+            governance_action = "slot_prompt" if result.get("missing_info") else "clarification_prompt"
+        else:
+            governance_action = final_status
+
+    detected_intent = result.get("intent") or "unknown"
+    extracted_details = dict(result.get("extracted_details") or {})
 
     return {
-        "response": result.get("generated_answer", ""),
-        "intent": result.get("intent") or "unknown",
+        "response": _extract_text_content(result.get("generated_answer", "")),
+        "intent": detected_intent,
         "confidence": result.get("confidence", 0.0),
         "sources": sources,
         "ticket_id": result.get("ticket_info", {}).get("id") if result.get("ticket_info") else None,
         "action": result.get("requested_action"),
-        "status": result.get("final_status", "resolved"),
+        "status": final_status,
         "error": result.get("error"),
-        "extracted_details": result.get("extracted_details", {}),
+        "extracted_details": extracted_details,
+        "agent_trace": {
+            "rewritten_query": result.get("rewritten_query"),
+            "detected_intent": detected_intent,
+            "retrieved_docs": retrieved_docs,
+            "extracted_slots": extracted_details,
+            "governance_action": governance_action,
+        },
     }

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.agents.errors import AI_UNAVAILABLE_STATUS
+from app.agents.gemini import extract_text_content as _extract_text_content
 from app.agents.orchestrator import process_chat_request
 from app.auth.dependencies import get_current_user
 from app.database.connection import get_db
@@ -42,14 +43,43 @@ def _title_from_message(message: str, max_chars: int = 40) -> str:
     cleaned = message.strip().splitlines()[0] if message.strip() else "New Conversation"
     return cleaned[:max_chars].rstrip() + ("..." if len(cleaned) > max_chars else "")
 
-def parse_sources(raw: str | None) -> list[str]:
+def _default_governance_action(status_val: str | None) -> str:
+    mapping = {
+        "resolved": "grounded_answer",
+        "no_match": "no_kb_match",
+        "pending_approval": "pending_approval_ticket_created",
+        "escalated": "escalation_ticket_created",
+        "needs_clarification": "clarification_prompt",
+    }
+    return mapping.get(status_val or "", status_val or "unknown")
+
+def _serialize_sources_and_trace(ai_result: dict) -> str:
+    sources = ai_result.get("sources", []) or []
+    trace = ai_result.get("agent_trace")
+    if trace:
+        return json.dumps({"sources": sources, "agent_trace": trace})
+    return json.dumps(sources)
+
+def parse_sources_and_trace(raw: str | None) -> tuple[list[str], Optional[dict]]:
     if not raw:
-        return []
+        return [], None
     try:
         data = json.loads(raw)
-        return data if isinstance(data, list) else [str(data)]
+        if isinstance(data, list):
+            return [str(s) for s in data], None
+        if isinstance(data, dict):
+            raw_sources = data.get("sources", [])
+            sources = [str(s) for s in raw_sources] if isinstance(raw_sources, list) else []
+            raw_trace = data.get("agent_trace")
+            trace = raw_trace if isinstance(raw_trace, dict) else None
+            return sources, trace
+        return [str(data)], None
     except Exception:
-        return [raw]
+        return [raw], None
+
+def parse_sources(raw: str | None) -> list[str]:
+    sources, _ = parse_sources_and_trace(raw)
+    return sources
 
 async def _extract_scalars(scalars, method: str = "all"):
     fn = getattr(scalars, method, None)
@@ -101,15 +131,17 @@ async def _get_duplicate_reply(db: AsyncSession, conversation_id: str, client_me
                 r_scalars = await r_scalars
             reply = await _extract_scalars(r_scalars, "first")
             if reply and hasattr(reply, "content"):
+                sources, trace = parse_sources_and_trace(getattr(reply, "sources", None))
                 return ChatResponse(
                     response=reply.content,
                     intent=getattr(reply, "intent", None) or "unknown",
                     confidence=getattr(reply, "confidence", None) or 1.0,
-                    sources=parse_sources(getattr(reply, "sources", None)),
+                    sources=sources,
                     ticket_id=getattr(reply, "ticket_id", None),
                     action=getattr(reply, "action", None),
                     status=getattr(reply, "status", None) or "resolved",
                     conversation_id=conversation_id,
+                    agent_trace=trace,
                 )
     except Exception as exc:
         logger.warning("Error checking duplicate reply: %s", exc)
@@ -177,11 +209,11 @@ async def _persist_chat_turn(
         asst_msg = ChatMessage(
             conversation_id=conversation.id,
             role="assistant",
-            content=ai_result.get("response", ""),
+            content=_extract_text_content(ai_result.get("response", "")),
             intent=ai_result.get("intent"),
             confidence=ai_result.get("confidence"),
             status=ai_result.get("status"),
-            sources=json.dumps(ai_result.get("sources", [])),
+            sources=_serialize_sources_and_trace(ai_result),
             ticket_id=ai_result.get("ticket_id"),
             action=ai_result.get("action"),
             created_at=now + datetime.timedelta(milliseconds=50),
@@ -238,6 +270,9 @@ async def chat_endpoint(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"code": "AI_UNAVAILABLE", "reason": ai_result.get("error"), "message": AI_UNAVAILABLE_MESSAGE},
         )
+
+    # Ensure response is always a plain string before persistence or Pydantic serialization
+    ai_result["response"] = _extract_text_content(ai_result.get("response", ""))
 
     # 5. Create ticket if required by the outcome
     if ai_result.get("status") in TICKET_STATUS_BY_OUTCOME:
@@ -331,19 +366,31 @@ async def get_chat_history(
 
     items = []
     for row in rows:
+        sources, trace = parse_sources_and_trace(getattr(row, "sources", None))
+        row_intent = getattr(row, "intent", None)
+        row_status = getattr(row, "status", None)
+        if row.role == "assistant" and trace is None and (row_intent or row_status):
+            trace = {
+                "rewritten_query": None,
+                "detected_intent": row_intent or "unknown",
+                "retrieved_docs": [{"source": s, "title": s, "score": None} for s in sources],
+                "extracted_slots": {},
+                "governance_action": _default_governance_action(row_status),
+            }
         items.append(ChatMessageItem(
             id=row.id,
             conversation_id=row.conversation_id,
             role=row.role,
             content=row.content,
-            intent=getattr(row, "intent", None),
+            intent=row_intent,
             confidence=getattr(row, "confidence", None),
-            status=getattr(row, "status", None),
-            sources=parse_sources(getattr(row, "sources", None)),
+            status=row_status,
+            sources=sources,
             ticket_id=getattr(row, "ticket_id", None),
             action=getattr(row, "action", None),
             client_message_id=getattr(row, "client_message_id", None),
             created_at=row.created_at,
+            agent_trace=trace,
         ))
     return items
 

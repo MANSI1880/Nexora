@@ -15,6 +15,18 @@ class ChatRequest(BaseModel):
     conversation_id: Optional[Annotated[str, StringConstraints(max_length=100)]] = None
     client_message_id: Optional[Annotated[str, StringConstraints(max_length=100)]] = None
 
+class RetrievedDocTrace(BaseModel):
+    source: str
+    title: str
+    score: Optional[float] = None
+
+class AgentTrace(BaseModel):
+    rewritten_query: Optional[str] = None
+    detected_intent: str
+    retrieved_docs: List[RetrievedDocTrace] = Field(default_factory=list)
+    extracted_slots: dict[str, str] = Field(default_factory=dict)
+    governance_action: str
+
 class ChatResponse(BaseModel):
     response: str
     intent: str
@@ -24,6 +36,7 @@ class ChatResponse(BaseModel):
     action: Optional[str] = None
     status: ChatStatus
     conversation_id: Optional[str] = None
+    agent_trace: Optional[AgentTrace] = None
 
 class EscalationRequest(BaseModel):
     """An explicit request from the employee to open a ticket (the "Create Ticket" action)."""
@@ -51,6 +64,7 @@ class ChatMessageItem(BaseModel):
     action: Optional[str] = None
     client_message_id: Optional[str] = None
     created_at: datetime
+    agent_trace: Optional[AgentTrace] = None
 
     model_config = {"from_attributes": True}
 

@@ -7,8 +7,11 @@ from fastapi import HTTPException, status
 # The largest valid body is a 10,000-character ticket description. JSON clients that \u-escape
 # non-ASCII text can spend up to 12 bytes per character (emoji), so valid requests stay under ~122 KB.
 DEFAULT_MAX_REQUEST_BODY_BYTES = 128 * 1024
+DEFAULT_MAX_KB_UPLOAD_BYTES = 5 * 1024 * 1024
 
-def max_request_body_bytes() -> int:
+def max_request_body_bytes(path: str = "") -> int:
+    if path == "/api/kb/upload":
+        return int(os.getenv("MAX_KB_UPLOAD_BYTES", DEFAULT_MAX_KB_UPLOAD_BYTES))
     return int(os.getenv("MAX_REQUEST_BODY_BYTES", DEFAULT_MAX_REQUEST_BODY_BYTES))
 
 def _too_large_detail(max_bytes: int) -> dict:
@@ -24,7 +27,8 @@ class RequestBodyLimitMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        max_bytes = self.max_bytes or max_request_body_bytes()
+        path = scope.get("path", "")
+        max_bytes = self.max_bytes or max_request_body_bytes(path)
 
         declared = dict(scope.get("headers") or []).get(b"content-length")
         if declared is not None:
