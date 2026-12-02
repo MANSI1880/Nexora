@@ -33,6 +33,7 @@ async def test_chat_requires_jwt(async_client):
     )
     assert response.status_code == 401
 
+@pytest.mark.db
 @pytest.mark.asyncio
 @patch("app.api.chat.process_chat_request")
 async def test_chat_successfully_calls_ai_orchestrator(mock_process, async_client, auth_user):
@@ -56,6 +57,7 @@ async def test_chat_successfully_calls_ai_orchestrator(mock_process, async_clien
     assert data["response"] == "Here is the meaning of life."
     assert data["intent"] == "unknown"
 
+@pytest.mark.db
 @pytest.mark.asyncio
 @patch("app.api.chat.process_chat_request")
 async def test_ai_created_ticket_persisted(mock_process, async_client, auth_user):

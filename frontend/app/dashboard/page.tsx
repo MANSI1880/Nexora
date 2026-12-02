@@ -1,57 +1,589 @@
 'use client';
 
+import React, { useEffect, useState, useRef, useCallback, useSyncExternalStore } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { getUserSession, UserSession } from '@/lib/auth';
+import { kbApi } from '@/lib/kb';
+import { ticketsApi } from '@/lib/tickets';
+import { describeApiError } from '@/lib/apiErrors';
+import {
+  formatTicketStatus,
+  formatTicketTitle,
+  getTicketStatusDotClass,
+} from '@/lib/ticketStatus';
+import { KbDocumentItem, KbUploadResponse, TicketResponse } from '@/types/api';
+import { Button } from '@/components/ui/Button';
+
+const emptySubscribe = () => () => {};
+const SERVER_SESSION: UserSession = { username: '', role: 'user' };
 
 export default function DashboardPage() {
+  const router = useRouter();
+  const session = useSyncExternalStore(
+    emptySubscribe,
+    () => getUserSession(),
+    () => SERVER_SESSION
+  );
+  const role = session.role;
+  const isAdmin = role === 'admin';
+  const isStaff = role === 'admin' || role === 'it_support';
+
+  const [tickets, setTickets] = useState<TicketResponse[]>([]);
+  const [isLoadingTickets, setIsLoadingTickets] = useState<boolean>(true);
+  const [ticketsError, setTicketsError] = useState<string | null>(null);
+
+  const [documents, setDocuments] = useState<KbDocumentItem[]>([]);
+  const [totalChunks, setTotalChunks] = useState<number>(0);
+  const [isLoadingDocs, setIsLoadingDocs] = useState<boolean>(true);
+  const [docsError, setDocsError] = useState<string | null>(null);
+
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [uploadResult, setUploadResult] = useState<KbUploadResponse | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshDocuments = useCallback(async () => {
+    try {
+      const data = await kbApi.getDocuments();
+      setDocuments(data.documents);
+      setTotalChunks(data.total_chunks);
+      setDocsError(null);
+    } catch (err) {
+      setDocsError(describeApiError(err, 'Unable to load Knowledge Base index.').message);
+    } finally {
+      setIsLoadingDocs(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    ticketsApi
+      .getAll()
+      .then((data) => {
+        if (!active) return;
+        setTickets(data);
+        setTicketsError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setTicketsError(describeApiError(err, 'Unable to load tickets.').message);
+      })
+      .finally(() => {
+        if (active) setIsLoadingTickets(false);
+      });
+
+    if (isStaff) {
+      kbApi
+        .getDocuments()
+        .then((data) => {
+          if (!active) return;
+          setDocuments(data.documents);
+          setTotalChunks(data.total_chunks);
+          setDocsError(null);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setDocsError(describeApiError(err, 'Unable to load Knowledge Base index.').message);
+        })
+        .finally(() => {
+          if (active) setIsLoadingDocs(false);
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [isStaff]);
+
+  const selectPolicyFile = (file: File | null) => {
+    setUploadResult(null);
+    setUploadError(null);
+    setSelectedFile(file);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    selectPolicyFile(e.target.files?.[0] || null);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (isUploading) return;
+    const dropped = e.dataTransfer.files?.[0] || null;
+    if (dropped) {
+      selectPolicyFile(dropped);
+    }
+  };
+
+  const handleUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile || isUploading) return;
+
+    setIsUploading(true);
+    setUploadResult(null);
+    setUploadError(null);
+    try {
+      const res = await kbApi.uploadPolicy(selectedFile);
+      setUploadResult(res);
+      setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      await refreshDocuments();
+    } catch (err) {
+      setUploadError(describeApiError(err, 'Failed to index policy document.').message);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const pendingApprovalCount = tickets.filter(
+    (t) => t.status.toUpperCase() === 'PENDING_APPROVAL'
+  ).length;
+  const activeCount = tickets.filter((t) =>
+    ['OPEN', 'IN_PROGRESS', 'APPROVED'].includes(t.status.toUpperCase())
+  ).length;
+  const resolvedCount = tickets.filter((t) =>
+    ['RESOLVED', 'CLOSED'].includes(t.status.toUpperCase())
+  ).length;
+
+  const recentTickets = [...tickets]
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+    .slice(0, 6);
+
+  const todayLabel = new Date().toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const roleLabel = isAdmin ? 'Administrator' : isStaff ? 'IT Support' : 'Employee';
+
   return (
-    <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
-      <div className="bg-white overflow-hidden shadow rounded-lg mb-8 border border-gray-200">
-        <div className="px-4 py-5 sm:p-6">
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">Welcome to Nexora</h2>
-          <p className="text-gray-600 max-w-3xl">
-            This is your autonomous IT Service Desk. Nexora uses an advanced multi-agent AI system 
-            to automatically diagnose, resolve, and route IT requests using our enterprise knowledge base.
+    <div className="max-w-7xl mx-auto py-7 px-6 space-y-6">
+      {/* Flat Unboxed Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-slate-900">Overview</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {roleLabel} workspace &middot; {todayLabel}
           </p>
         </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <Link href="/dashboard/chat" className="group block">
-          <div className="bg-white overflow-hidden shadow rounded-lg border border-gray-200 h-full hover:border-blue-500 hover:ring-1 hover:ring-blue-500 transition-all">
-            <div className="px-4 py-5 sm:p-6">
-              <div className="flex items-center mb-4">
-                <div className="flex-shrink-0 bg-blue-100 rounded-md p-3">
-                  <svg className="h-6 w-6 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-                  </svg>
-                </div>
-                <h3 className="ml-3 text-lg font-medium text-gray-900">Start Chat</h3>
-              </div>
-              <p className="text-sm text-gray-500 group-hover:text-gray-900">
-                Talk to the Nexora AI to resolve your IT issues immediately.
-              </p>
-            </div>
-          </div>
-        </Link>
-
-        <Link href="/dashboard/tickets" className="group block">
-          <div className="bg-white overflow-hidden shadow rounded-lg border border-gray-200 h-full hover:border-blue-500 hover:ring-1 hover:ring-blue-500 transition-all">
-            <div className="px-4 py-5 sm:p-6">
-              <div className="flex items-center mb-4">
-                <div className="flex-shrink-0 bg-green-100 rounded-md p-3">
-                  <svg className="h-6 w-6 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                  </svg>
-                </div>
-                <h3 className="ml-3 text-lg font-medium text-gray-900">View Tickets</h3>
-              </div>
-              <p className="text-sm text-gray-500 group-hover:text-gray-900">
-                Check the status of your active IT requests and history.
-              </p>
-            </div>
-          </div>
+        <Link
+          href="/dashboard/chat"
+          className="inline-flex items-center gap-1.5 justify-center px-3.5 py-2 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white transition-colors shrink-0"
+        >
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+          </svg>
+          <span>New AI Session</span>
         </Link>
       </div>
+
+      {/* Connected Metric Strip with Ice-Blue Icon Wells */}
+      <div
+        className={`bg-white border border-slate-200/90 rounded-xl grid grid-cols-1 ${
+          isStaff ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+        } divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80`}
+      >
+        <div className="p-4 sm:px-5 flex items-start gap-3.5">
+          <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-slate-500">Pending Approvals</p>
+            <p className="text-2xl font-semibold tabular-nums text-slate-900 mt-0.5">
+              {isLoadingTickets ? '—' : pendingApprovalCount}
+            </p>
+            <p className="text-[11px] text-slate-400 mt-0.5">Awaiting review</p>
+          </div>
+        </div>
+
+        <div className="p-4 sm:px-5 flex items-start gap-3.5">
+          <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-slate-500">Active Tickets</p>
+            <p className="text-2xl font-semibold tabular-nums text-slate-900 mt-0.5">
+              {isLoadingTickets ? '—' : activeCount}
+            </p>
+            <p className="text-[11px] text-slate-400 mt-0.5">In progress</p>
+          </div>
+        </div>
+
+        <div className="p-4 sm:px-5 flex items-start gap-3.5">
+          <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-slate-500">Resolved</p>
+            <p className="text-2xl font-semibold tabular-nums text-slate-900 mt-0.5">
+              {isLoadingTickets ? '—' : resolvedCount}
+            </p>
+            <p className="text-[11px] text-slate-400 mt-0.5">Completed</p>
+          </div>
+        </div>
+
+        {isStaff && (
+          <div className="p-4 sm:px-5 flex items-start gap-3.5">
+            <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+              </svg>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-slate-500">Knowledge Docs</p>
+              <p className="text-2xl font-semibold tabular-nums text-slate-900 mt-0.5">
+                {isLoadingDocs ? '—' : documents.length}
+              </p>
+              <p className="text-[11px] text-slate-400 mt-0.5">{totalChunks} indexed chunks</p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Main Content Area */}
+      {isStaff ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left 7 Columns: Compact Recent Tickets Table */}
+          <section className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">Recent Tickets</h2>
+              <Link
+                href="/dashboard/tickets"
+                className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
+              >
+                View all
+              </Link>
+            </div>
+
+            {ticketsError ? (
+              <div role="alert" className="p-5 text-xs text-red-600">{ticketsError}</div>
+            ) : isLoadingTickets ? (
+              <div className="p-5 space-y-2.5 animate-pulse">
+                {[1, 2, 3, 4].map((row) => (
+                  <div key={row} className="h-8 bg-slate-100 rounded-md" />
+                ))}
+              </div>
+            ) : recentTickets.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">No tickets yet.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-slate-200/80 text-[13px]">
+                  <thead className="bg-slate-50/80 border-b border-slate-200">
+                    <tr>
+                      <th scope="col" className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        ID
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        Subject
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        Status
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        Updated
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80">
+                    {recentTickets.map((ticket) => (
+                      <tr
+                        key={ticket.id}
+                        onClick={() => router.push(`/dashboard/tickets/${ticket.id}`)}
+                        className="group hover:bg-blue-50/40 cursor-pointer transition-colors"
+                      >
+                        <td className="px-4 py-2.5 font-mono text-xs text-slate-500 whitespace-nowrap">
+                          #{ticket.id}
+                        </td>
+                        <td className="px-4 py-2.5 font-medium text-slate-900 max-w-xs truncate">
+                          <Link
+                            href={`/dashboard/tickets/${ticket.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="group-hover:text-blue-600 transition-colors"
+                          >
+                            {formatTicketTitle(ticket.title)}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                            <span className={`w-1.5 h-1.5 rounded-full ${getTicketStatusDotClass(ticket.status)}`} />
+                            {formatTicketStatus(ticket.status)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-xs tabular-nums text-slate-500 whitespace-nowrap">
+                          {new Date(ticket.updated_at).toLocaleDateString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Right 5 Columns: Knowledge Base Panel with Bespoke Dashed Dropzone */}
+          <section className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">Knowledge Base</h2>
+              <span className="text-xs tabular-nums text-slate-500">
+                {documents.length} files &middot; {totalChunks} chunks
+              </span>
+            </div>
+
+            <div className="p-4 space-y-4">
+              {isAdmin && (
+                <form onSubmit={handleUpload} className="space-y-3 pb-4 border-b border-slate-200/80">
+                  <label
+                    htmlFor="kb-policy-file"
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={handleDrop}
+                    className={`block border border-dashed rounded-lg p-3.5 cursor-pointer transition-colors ${
+                      isDragging
+                        ? 'border-blue-500 bg-blue-50'
+                        : 'border-blue-200 bg-blue-50/35 hover:bg-blue-50/70'
+                    }`}
+                  >
+                    <input
+                      id="kb-policy-file"
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".txt,.md,.pdf"
+                      onChange={handleFileChange}
+                      disabled={isUploading}
+                      className="sr-only"
+                    />
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-md bg-white border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+                          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                          </svg>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-800 truncate">
+                            {selectedFile ? selectedFile.name : 'Choose or drop policy file'}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {selectedFile
+                              ? `${Math.max(1, Math.round(selectedFile.size / 1024))} KB ready to index`
+                              : 'Upserts directly into ChromaDB'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="bg-blue-50 text-blue-700 text-[10px] font-mono px-1.5 py-0.5 rounded border border-blue-100">
+                          TXT
+                        </span>
+                        <span className="bg-blue-50 text-blue-700 text-[10px] font-mono px-1.5 py-0.5 rounded border border-blue-100">
+                          MD
+                        </span>
+                        <span className="bg-blue-50 text-blue-700 text-[10px] font-mono px-1.5 py-0.5 rounded border border-blue-100">
+                          PDF
+                        </span>
+                      </div>
+                    </div>
+                  </label>
+
+                  <div className="flex items-center justify-end gap-2">
+                    {selectedFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          selectPolicyFile(null);
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        className="text-xs text-slate-500 hover:text-slate-700 px-2 py-1 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      isLoading={isUploading}
+                      disabled={!selectedFile || isUploading}
+                      className="h-8 px-3.5 text-xs"
+                    >
+                      Upload &amp; Index Policy
+                    </Button>
+                  </div>
+
+                  {uploadError && (
+                    <div role="alert" className="rounded-lg bg-red-50 border border-red-200 p-2.5 text-xs text-red-700">
+                      {uploadError}
+                    </div>
+                  )}
+
+                  {uploadResult && (
+                    <div role="status" className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5 flex items-center justify-between gap-2 text-xs text-emerald-800">
+                      <span className="truncate">
+                        Indexed <strong>{uploadResult.filename}</strong> ({uploadResult.chunk_count} chunks)
+                      </span>
+                      <Link href="/dashboard/chat" className="font-medium text-blue-700 hover:underline shrink-0">
+                        Test query
+                      </Link>
+                    </div>
+                  )}
+                </form>
+              )}
+
+              {docsError ? (
+                <div role="alert" className="text-xs text-red-600">{docsError}</div>
+              ) : isLoadingDocs ? (
+                <div className="space-y-2 animate-pulse">
+                  {[1, 2, 3].map((row) => (
+                    <div key={row} className="h-7 bg-slate-100 rounded-md" />
+                  ))}
+                </div>
+              ) : documents.length === 0 ? (
+                <div className="text-xs text-slate-500">No indexed documents.</div>
+              ) : (
+                <ul className="divide-y divide-slate-200/80 max-h-64 overflow-y-auto">
+                  {documents.map((doc) => (
+                    <li key={doc.source} className="py-2 flex items-center justify-between gap-3 text-xs">
+                      <span className="font-mono text-slate-700 truncate">{doc.source}</span>
+                      <span className="tabular-nums text-slate-500 shrink-0">{doc.chunk_count} chunks</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Employee Recent Tickets Table */}
+          <section className="lg:col-span-8 bg-white border border-slate-200/90 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">Recent Tickets</h2>
+              <Link
+                href="/dashboard/tickets"
+                className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
+              >
+                View all
+              </Link>
+            </div>
+            {ticketsError ? (
+              <div role="alert" className="p-5 text-xs text-red-600">{ticketsError}</div>
+            ) : isLoadingTickets ? (
+              <div className="p-5 space-y-2.5 animate-pulse">
+                {[1, 2, 3].map((row) => (
+                  <div key={row} className="h-8 bg-slate-100 rounded-md" />
+                ))}
+              </div>
+            ) : recentTickets.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                No tickets yet. Start an AI support session whenever you need help.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-slate-200/80 text-[13px]">
+                  <thead className="bg-slate-50/80 border-b border-slate-200">
+                    <tr>
+                      <th scope="col" className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        ID
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        Subject
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        Status
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        Updated
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80">
+                    {recentTickets.map((ticket) => (
+                      <tr
+                        key={ticket.id}
+                        onClick={() => router.push(`/dashboard/tickets/${ticket.id}`)}
+                        className="group hover:bg-blue-50/40 cursor-pointer transition-colors"
+                      >
+                        <td className="px-4 py-2.5 font-mono text-xs text-slate-500 whitespace-nowrap">
+                          #{ticket.id}
+                        </td>
+                        <td className="px-4 py-2.5 font-medium text-slate-900 max-w-xs truncate">
+                          <Link
+                            href={`/dashboard/tickets/${ticket.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="group-hover:text-blue-600 transition-colors"
+                          >
+                            {formatTicketTitle(ticket.title)}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                            <span className={`w-1.5 h-1.5 rounded-full ${getTicketStatusDotClass(ticket.status)}`} />
+                            {formatTicketStatus(ticket.status, true)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-xs tabular-nums text-slate-500 whitespace-nowrap">
+                          {new Date(ticket.updated_at).toLocaleDateString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Employee Quick Links */}
+          <div className="lg:col-span-4 space-y-3">
+            <Link
+              href="/dashboard/chat"
+              className="group flex items-start gap-3 p-4 bg-white border border-slate-200/90 rounded-xl hover:border-blue-300 hover:bg-blue-50/20 transition-colors"
+            >
+              <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                </svg>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-slate-900 group-hover:text-blue-600 transition-colors">
+                  Ask AI IT Support
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">Troubleshoot issues or request software access.</p>
+              </div>
+            </Link>
+
+            <Link
+              href="/dashboard/tickets"
+              className="group flex items-start gap-3 p-4 bg-white border border-slate-200/90 rounded-xl hover:border-blue-300 hover:bg-blue-50/20 transition-colors"
+            >
+              <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                </svg>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-slate-900 group-hover:text-blue-600 transition-colors">
+                  View All Tickets
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">Check approval status and ticket history.</p>
+              </div>
+            </Link>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

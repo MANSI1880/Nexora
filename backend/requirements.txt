@@ -9,7 +9,7 @@ langchain-community
 langchain-chroma
 pytest
 python-dotenv
-sqlalchemy
+sqlalchemy[asyncio]
 asyncpg
 alembic
 python-jose[cryptography]

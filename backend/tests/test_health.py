@@ -15,6 +15,7 @@ async def test_health_endpoint_success():
             assert response.status_code == 200
             assert response.json() == {"status": "healthy", "database": "connected"}
 
+@pytest.mark.db
 @pytest.mark.asyncio
 async def test_health_endpoint_live_db_probing():
     # Tests un-mocked live probe against the configured database
