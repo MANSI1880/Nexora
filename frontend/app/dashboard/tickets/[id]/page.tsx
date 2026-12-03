@@ -150,6 +150,21 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
     ['IN_PROGRESS', 'RESOLVED', 'CLOSED'].includes(st)
   );
   const parsedDesc = parseTicketDescription(ticket.description);
+  const isApprovalRouted =
+    ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'].includes(statusUpper) ||
+    /^Approval request/i.test(ticket.title);
+  const formattedCreatedAt = new Date(ticket.created_at).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const formattedUpdatedAt = new Date(ticket.updated_at).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
   return (
     <div className="py-7 px-6 max-w-5xl mx-auto space-y-5">
@@ -277,119 +292,144 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
           )}
         </div>
 
-        {/* Right 1 Column: Details & Governance */}
-        <aside className="bg-white border border-slate-200/90 rounded-xl p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-900">Details &amp; Governance</h2>
+        {/* Right 1 Column: Details & Governance + Activity Log */}
+        <div className="space-y-5">
+          <aside className="bg-white border border-slate-200/90 rounded-xl p-5 space-y-4">
+            <h2 className="text-sm font-semibold text-slate-900">Details &amp; Governance</h2>
 
-          <dl className="space-y-3 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-500">Status</dt>
-              <dd className="inline-flex items-center gap-1.5 font-medium text-slate-900">
-                <span className={`w-1.5 h-1.5 rounded-full ${getTicketStatusDotClass(ticket.status)}`} />
-                {formatTicketStatus(ticket.status, !isStaff)}
-              </dd>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-500">Priority</dt>
-              <dd className="font-medium text-slate-900">{formatTicketPriority(ticket.priority)}</dd>
-            </div>
-
-            {isStaff && (
+            <dl className="space-y-3 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-slate-500">Requester</dt>
-                <dd className="font-mono text-slate-800">User #{ticket.user_id}</dd>
+                <dt className="text-slate-500">Status</dt>
+                <dd className="inline-flex items-center gap-1.5 font-medium text-slate-900">
+                  <span className={`w-1.5 h-1.5 rounded-full ${getTicketStatusDotClass(ticket.status)}`} />
+                  {formatTicketStatus(ticket.status, !isStaff)}
+                </dd>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-slate-500">Priority</dt>
+                <dd className="font-medium text-slate-900">{formatTicketPriority(ticket.priority)}</dd>
+              </div>
+
+              {isStaff && (
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-slate-500">Requester</dt>
+                  <dd className="font-mono text-slate-800">User #{ticket.user_id}</dd>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-slate-500">Created</dt>
+                <dd className="tabular-nums text-slate-700">{formattedCreatedAt}</dd>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-slate-500">Updated</dt>
+                <dd className="tabular-nums text-slate-700">{formattedUpdatedAt}</dd>
+              </div>
+            </dl>
+
+            {/* Governance Actions */}
+            {isAdmin && isPendingApproval && (
+              <div className="border-t border-slate-200 pt-4 space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Approval Decision
+                </p>
+                {isSelfRaised ? (
+                  <div className="px-3 py-2 rounded-md text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200">
+                    Self-raised (peer admin required)
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      id="approve-ticket-btn"
+                      onClick={() => handleDecision('approve')}
+                      disabled={isSubmitting}
+                      className="flex-1 inline-flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      {isSubmitting ? 'Working...' : 'Approve'}
+                    </button>
+                    <button
+                      type="button"
+                      id="reject-ticket-btn"
+                      onClick={() => handleDecision('reject')}
+                      disabled={isSubmitting}
+                      className="flex-1 inline-flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium text-red-600 bg-white border border-slate-200 hover:bg-red-50 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-500">Created</dt>
-              <dd className="tabular-nums text-slate-700">
-                {new Date(ticket.created_at).toLocaleString([], {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </dd>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-500">Updated</dt>
-              <dd className="tabular-nums text-slate-700">
-                {new Date(ticket.updated_at).toLocaleString([], {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </dd>
-            </div>
-          </dl>
-
-          {/* Governance Actions */}
-          {isAdmin && isPendingApproval && (
-            <div className="border-t border-slate-200 pt-4 space-y-2.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Approval Decision
-              </p>
-              {isSelfRaised ? (
-                <div className="px-3 py-2 rounded-md text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200">
-                  Self-raised (peer admin required)
-                </div>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    id="approve-ticket-btn"
-                    onClick={() => handleDecision('approve')}
-                    disabled={isSubmitting}
-                    className="flex-1 inline-flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    {isSubmitting ? 'Working...' : 'Approve'}
-                  </button>
-                  <button
-                    type="button"
-                    id="reject-ticket-btn"
-                    onClick={() => handleDecision('reject')}
-                    disabled={isSubmitting}
-                    className="flex-1 inline-flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium text-red-600 bg-white border border-slate-200 hover:bg-red-50 disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    Reject
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {isStaff && !isAdmin && isPendingApproval && (
-            <div className="border-t border-slate-200 pt-4 text-xs text-slate-500">
-              Pending administrator approval before lifecycle updates.
-            </div>
-          )}
-
-          {isStaff && !isPendingApproval && progressStatuses.length > 0 && (
-            <div className="border-t border-slate-200 pt-4 space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Lifecycle Actions
-              </p>
-              <div className="flex flex-col gap-2">
-                {progressStatuses.map((nextStatus) => (
-                  <Button
-                    key={nextStatus}
-                    type="button"
-                    variant={nextStatus === 'RESOLVED' ? 'primary' : 'secondary'}
-                    disabled={isUpdatingStatus}
-                    onClick={() => handleStatusUpdate(nextStatus)}
-                    className="w-full h-8 text-xs"
-                  >
-                    Mark {formatTicketStatus(nextStatus)}
-                  </Button>
-                ))}
+            {isStaff && !isAdmin && isPendingApproval && (
+              <div className="border-t border-slate-200 pt-4 text-xs text-slate-500">
+                Pending administrator approval before lifecycle updates.
               </div>
-            </div>
-          )}
-        </aside>
+            )}
+
+            {isStaff && !isPendingApproval && progressStatuses.length > 0 && (
+              <div className="border-t border-slate-200 pt-4 space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Lifecycle Actions
+                </p>
+                <div className="flex flex-col gap-2">
+                  {progressStatuses.map((nextStatus) => (
+                    <Button
+                      key={nextStatus}
+                      type="button"
+                      variant={nextStatus === 'RESOLVED' ? 'primary' : 'secondary'}
+                      disabled={isUpdatingStatus}
+                      onClick={() => handleStatusUpdate(nextStatus)}
+                      className="w-full h-8 text-xs"
+                    >
+                      Mark {formatTicketStatus(nextStatus)}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
+
+          {/* Activity & Audit Timeline */}
+          <section className="bg-white border border-slate-200/90 rounded-lg p-5 space-y-4" aria-label="Activity Log">
+            <h2 className="text-sm font-semibold text-slate-900">Activity Log</h2>
+
+            <ol className="relative border-l border-slate-200 ml-2 space-y-4">
+              <li className="relative pl-5">
+                <span className="absolute -left-[4.5px] top-1 w-2 h-2 rounded-full bg-blue-600 ring-4 ring-white" />
+                <p className="text-xs font-medium text-slate-900">Request Logged</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  <span className="font-mono text-slate-600">User #{ticket.user_id}</span>
+                  {' '}&middot;{' '}
+                  <span className="tabular-nums">{formattedCreatedAt}</span>
+                </p>
+              </li>
+
+              <li className="relative pl-5">
+                <span className="absolute -left-[4.5px] top-1 w-2 h-2 rounded-full bg-slate-400 ring-4 ring-white" />
+                <p className="text-xs font-medium text-slate-900">AI Triage &amp; Routing</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {isApprovalRouted ? 'Approval workflow queued' : 'Escalated to service queue'}
+                </p>
+              </li>
+
+              <li className="relative pl-5">
+                <span className="absolute -left-[4.5px] top-1 w-2 h-2 rounded-full bg-[#0F172A] ring-4 ring-white" />
+                <p className="text-xs font-medium text-slate-900">Current State</p>
+                <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                    <span className={`w-1.5 h-1.5 rounded-full ${getTicketStatusDotClass(ticket.status)}`} />
+                    {formatTicketStatus(ticket.status, !isStaff)}
+                  </span>
+                  <span className="tabular-nums text-slate-400">{formattedUpdatedAt}</span>
+                </div>
+              </li>
+            </ol>
+          </section>
+        </div>
       </div>
     </div>
   );
