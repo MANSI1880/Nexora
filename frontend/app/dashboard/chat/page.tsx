@@ -49,98 +49,206 @@ const GOVERNANCE_LABELS: Record<string, string> = {
   escalation_ticket_created: 'Support Ticket Created',
 };
 
-function AgentXRayPanel({ trace, confidence }: { trace: AgentTrace; confidence: number }) {
+function getTracePipelinePills(
+  trace: AgentTrace,
+  status?: ChatResponse['status'] | string | null,
+  ticketId?: string | null
+) {
+  const hasSources = (trace.retrieved_docs?.length ?? 0) > 0;
+  const ragGrounded = hasSources || trace.governance_action === 'grounded_answer';
+  const ragNoMatch = !ragGrounded && (trace.governance_action === 'no_kb_match' || Boolean(trace.rewritten_query));
+
+  let ragLabel = 'RAG: Skipped';
+  let ragClass = 'bg-slate-50 text-slate-500 border border-slate-200/80';
+  if (ragGrounded) {
+    ragLabel = 'RAG: Policy Grounded';
+    ragClass = 'bg-blue-50 text-blue-700 border border-blue-200/80';
+  } else if (ragNoMatch) {
+    ragLabel = 'RAG: No Match';
+  }
+
+  let govPill: { label: string; className: string } | null = null;
+  if (trace.governance_action === 'pending_approval_ticket_created' || status === 'pending_approval') {
+    govPill = {
+      label: 'Approval Queued',
+      className: 'bg-amber-50 text-amber-800 border border-amber-200/80',
+    };
+  } else if (trace.governance_action === 'escalation_ticket_created' || Boolean(ticketId)) {
+    govPill = {
+      label: 'Ticket Created',
+      className: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
+    };
+  }
+
+  return {
+    intentLabel: `Intent: ${trace.detected_intent}`,
+    ragLabel,
+    ragClass,
+    govPill,
+  };
+}
+
+function AgentXRayPanel({
+  trace,
+  confidence,
+  fallbackSources,
+}: {
+  trace: AgentTrace;
+  confidence: number;
+  fallbackSources?: string[];
+}) {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const slots = Object.entries(trace.extracted_slots || {}).filter(([, v]) => Boolean(v));
   const govLabel = GOVERNANCE_LABELS[trace.governance_action] || trace.governance_action;
 
+  const citedSources: { key: string; label: string; score?: number | null }[] = [];
+  const seenKeys = new Set<string>();
+  for (const doc of trace.retrieved_docs || []) {
+    const label = (doc.title || doc.source || '').trim();
+    if (!label) continue;
+    const dedupeKey = `${doc.source}:${label}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+    citedSources.push({ key: dedupeKey, label, score: doc.score });
+  }
+  if (citedSources.length === 0 && fallbackSources && fallbackSources.length > 0) {
+    for (const src of fallbackSources) {
+      const cleaned = src.trim();
+      if (!cleaned || seenKeys.has(cleaned)) continue;
+      seenKeys.add(cleaned);
+      citedSources.push({ key: cleaned, label: cleaned });
+    }
+  }
+
+  const handleCopyTrace = async () => {
+    const formatted = JSON.stringify(trace, null, 2);
+    try {
+      await navigator.clipboard.writeText(formatted);
+    } catch {
+      // Clipboard API may be unavailable in non-HTTPS contexts
+    }
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopied(false);
+    }, 1500);
+  };
+
   return (
-    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-2.5">
-      <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-        <span className="font-semibold text-slate-800 uppercase tracking-wider text-[10px]">
-          Multi-Agent Execution Trace
-        </span>
-        <span className="text-[10px] font-mono text-blue-600">LangGraph Pipeline</span>
+    <div className="mt-2.5 rounded-lg border border-slate-200/90 bg-white p-3.5 text-xs text-slate-700 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-[#0F172A] uppercase tracking-wider text-[10px]">
+            Observability Trace
+          </span>
+          <span className="text-[10px] font-mono text-slate-400">LangGraph Pipeline</span>
+        </div>
+        <button
+          type="button"
+          onClick={handleCopyTrace}
+          className={
+            copied
+              ? 'text-xs text-emerald-700 border border-emerald-200 bg-emerald-50 px-2.5 py-1 rounded transition-colors cursor-pointer'
+              : 'text-xs text-slate-500 hover:text-slate-900 border border-slate-200 bg-white px-2.5 py-1 rounded transition-colors cursor-pointer'
+          }
+        >
+          {copied ? 'Copied' : 'Copy Trace'}
+        </button>
       </div>
 
-      {/* Step 1: Intent Routing */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
-        <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">1. Intent Router:</span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[11px] font-medium">
-            {trace.detected_intent}
-          </span>
-          <span className="text-[11px] text-slate-500 tabular-nums">({Math.round(confidence * 100)}% confidence)</span>
-        </div>
-      </div>
-
-      {/* Step 2: Query Rewriting */}
-      {trace.rewritten_query && (
-        <div className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-2">
-          <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">2. Search Query:</span>
-          <span className="font-mono text-[11px] bg-white text-slate-800 px-2 py-0.5 rounded border border-slate-200 break-words">
-            &ldquo;{trace.rewritten_query}&rdquo;
-          </span>
-        </div>
-      )}
-
-      {/* Step 3: ChromaDB Retrieval */}
-      <div className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-2">
-        <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">3. ChromaDB RAG:</span>
-        {trace.retrieved_docs && trace.retrieved_docs.length > 0 ? (
-          <ul className="flex-1 space-y-1">
-            {trace.retrieved_docs.map((doc, idx) => (
-              <li
-                key={`${doc.source}-${idx}`}
-                className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded px-2 py-1"
+      {/* Cited Knowledge Sources */}
+      {citedSources.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Cited Knowledge Sources
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {citedSources.map((item) => (
+              <span
+                key={item.key}
+                className="inline-flex items-center gap-1.5 bg-blue-50 text-blue-700 border border-blue-200/80 text-xs font-medium px-2.5 py-0.5 rounded"
               >
-                <div className="truncate">
-                  <span className="font-medium text-slate-800">{doc.title}</span>
-                  {doc.source && doc.source !== doc.title && (
-                    <span className="ml-1.5 text-[10px] font-mono text-slate-400">({doc.source})</span>
-                  )}
-                </div>
-                {typeof doc.score === 'number' && (
-                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-semibold tabular-nums">
-                    {Math.round(doc.score * 100)}% match
+                <span>{item.label}</span>
+                {typeof item.score === 'number' && (
+                  <span className="text-[10px] font-mono text-blue-600/80 tabular-nums">
+                    {Math.round(item.score * 100)}%
                   </span>
                 )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <span className="text-[11px] text-slate-400 italic">
-            {trace.rewritten_query ? 'No chunks met relevance threshold' : 'Retrieval skipped for this route'}
-          </span>
-        )}
-      </div>
-
-      {/* Step 4: Extracted Slots */}
-      {slots.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
-          <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">4. Slots Filled:</span>
-          <div className="flex flex-wrap gap-1.5">
-            {slots.map(([key, val]) => (
-              <span
-                key={key}
-                className="inline-flex items-center px-2 py-0.5 rounded bg-white text-slate-700 border border-slate-200 text-[11px] font-mono"
-              >
-                {key}: <strong className="ml-1 font-semibold text-slate-900">{val}</strong>
               </span>
             ))}
           </div>
         </div>
       )}
 
-      {/* Step 5: Governance Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
-        <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">
-          {slots.length > 0 ? '5.' : '4.'} Governance:
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-medium">
-            {govLabel}
-          </span>
-          <span className="text-[10px] font-mono text-slate-400">{trace.governance_action}</span>
+      {/* Pipeline Steps */}
+      <div className="space-y-2 pt-0.5">
+        {/* Step 1: Intent Routing */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+          <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">Intent Router</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200/80 font-mono text-[11px] font-medium">
+              {trace.detected_intent}
+            </span>
+            <span className="text-[11px] text-slate-500 tabular-nums">
+              {Math.round(confidence * 100)}% confidence
+            </span>
+          </div>
+        </div>
+
+        {/* Step 2: Query Rewriting */}
+        {trace.rewritten_query && (
+          <div className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-2">
+            <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">Search Query</span>
+            <span className="font-mono text-[11px] bg-slate-50 text-slate-800 px-2 py-0.5 rounded border border-slate-200/80 break-words">
+              &ldquo;{trace.rewritten_query}&rdquo;
+            </span>
+          </div>
+        )}
+
+        {/* Step 3: Retrieval Status when no chunks cited */}
+        {citedSources.length === 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+            <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">Retrieval</span>
+            <span className="text-[11px] text-slate-400">
+              {trace.rewritten_query ? 'No chunks met relevance threshold' : 'Retrieval skipped for this route'}
+            </span>
+          </div>
+        )}
+
+        {/* Step 4: Extracted Slots */}
+        {slots.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+            <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">Slots Filled</span>
+            <div className="flex flex-wrap gap-1.5">
+              {slots.map(([key, val]) => (
+                <span
+                  key={key}
+                  className="inline-flex items-center px-2 py-0.5 rounded bg-slate-50 text-slate-700 border border-slate-200/80 text-[11px] font-mono"
+                >
+                  {key}: <strong className="ml-1 font-semibold text-slate-900">{val}</strong>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Step 5: Governance Decision */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+          <span className="text-[11px] font-medium text-slate-500 w-28 shrink-0">Governance</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-[#0F172A] border border-slate-200/80 text-[11px] font-medium">
+              {govLabel}
+            </span>
+            <span className="text-[10px] font-mono text-slate-400">{trace.governance_action}</span>
+          </div>
         </div>
       </div>
     </div>
@@ -581,36 +689,64 @@ function ChatContent() {
                           </div>
                         )}
 
-                        {message.metadata.agent_trace && (
-                          <div className="pt-1">
-                            <button
-                              type="button"
-                              onClick={() => toggleTrace(message.id)}
-                              aria-expanded={Boolean(expandedTraces[message.id])}
-                              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-700 hover:text-blue-900 transition-colors py-0.5 cursor-pointer"
-                            >
-                              <svg className="w-3.5 h-3.5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
-                              </svg>
-                              <span>Agent X-Ray</span>
-                              <svg
-                                className={`w-3 h-3 transition-transform ${expandedTraces[message.id] ? 'rotate-180' : ''}`}
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                              >
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
-                              </svg>
-                            </button>
+                        {message.metadata.agent_trace && (() => {
+                          const pills = getTracePipelinePills(
+                            message.metadata.agent_trace,
+                            message.metadata.status,
+                            message.metadata.ticket_id
+                          );
+                          return (
+                            <div className="pt-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleTrace(message.id)}
+                                  aria-expanded={Boolean(expandedTraces[message.id])}
+                                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-700 hover:text-blue-900 transition-colors py-0.5 cursor-pointer"
+                                >
+                                  <svg className="w-3.5 h-3.5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
+                                  </svg>
+                                  <span>Agent X-Ray</span>
+                                  <svg
+                                    className={`w-3 h-3 transition-transform ${expandedTraces[message.id] ? 'rotate-180' : ''}`}
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke="currentColor"
+                                  >
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                                  </svg>
+                                </button>
 
-                            {expandedTraces[message.id] && (
-                              <AgentXRayPanel
-                                trace={message.metadata.agent_trace}
-                                confidence={message.metadata.confidence}
-                              />
-                            )}
-                          </div>
-                        )}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200/80 text-[11px] font-medium">
+                                    {pills.intentLabel}
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${pills.ragClass}`}
+                                  >
+                                    {pills.ragLabel}
+                                  </span>
+                                  {pills.govPill && (
+                                    <span
+                                      className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${pills.govPill.className}`}
+                                    >
+                                      {pills.govPill.label}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {expandedTraces[message.id] && (
+                                <AgentXRayPanel
+                                  trace={message.metadata.agent_trace}
+                                  confidence={message.metadata.confidence}
+                                  fallbackSources={message.metadata.sources}
+                                />
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>
