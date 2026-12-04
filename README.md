@@ -174,3 +174,9 @@ npx tsc --noEmit
 - **Mansi Singh (`MANSI1880`)** — Project Lead & AI/ML: LangGraph multi-agent orchestration, Gemini integration, RAG retrieval (`backend/app/agents/`, `backend/app/rag/`).
 - **Yukti Pandey (`yukti239`)** — Backend & Security: FastAPI endpoints, JWT/RBAC, Maker-Checker governance, PostgreSQL models, rate limiting, audit logging (`backend/app/api/`, `backend/app/auth/`, `backend/app/services/`).
 - **Shreya Sharma (`Shreya-0007`)** — Frontend & DevOps: Next.js 16 App Router UI, Tailwind CSS v4 design system, TypeScript client integration (`frontend/`, `docker/`).
+
+## Live Demo Walkthrough
+1. Command Center & Live Stack Telemetry
+2. AI Chat & Agent X-Ray Observability
+3. Tickets Command Bar & CSV Audit Export
+4. Maker-Checker Governance & Audit Trail
