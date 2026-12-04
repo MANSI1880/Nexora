@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, status
@@ -11,10 +13,12 @@ from app.api.chat import router as chat_router
 from app.api.kb import router as kb_router
 from app.auth.jwt import validate_jwt_config
 from app.database.connection import AsyncSessionLocal
+from app.runtime import is_test_process
 from app.security.client_ip import trusted_proxies
 from app.security.rate_limit import RateLimitExceeded, RateLimiterUnavailable, validate_rate_limit_config
 from app.security.request_limits import RequestBodyLimitMiddleware
 
+logger = logging.getLogger(__name__)
 DEFAULT_CORS_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
 def _normalize_cors_origin(origin: str) -> str:
@@ -39,11 +43,28 @@ def get_cors_origins(cors_env: str | None = None) -> list[str]:
             origins.append(normalized)
     return origins if origins else DEFAULT_CORS_ORIGINS.copy()
 
+async def _warmup_db() -> None:
+    if is_test_process():
+        return
+    try:
+        async with AsyncSessionLocal() as session:
+            await asyncio.wait_for(session.execute(text("SELECT 1")), timeout=5.0)
+    except Exception as exc:
+        logger.warning("Startup DB warmup skipped: %s", type(exc).__name__)
+
+
+async def _warmup_vector_store() -> None:
+    try:
+        from app.rag.retriever import get_vector_store
+        await asyncio.to_thread(get_vector_store)
+    except Exception as exc:
+        logger.warning("Startup vector store warmup skipped: %s", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     import sys
     if sys.platform == "win32":
-        import asyncio
         import socket
         try:
             loop = asyncio.get_running_loop()
@@ -58,11 +79,7 @@ async def lifespan(app: FastAPI):
     validate_jwt_config()
     validate_rate_limit_config()
     trusted_proxies()  # a malformed TRUSTED_PROXIES fails startup instead of every request
-    try:
-        from app.rag.retriever import get_vector_store
-        get_vector_store()
-    except Exception:
-        pass
+    await asyncio.gather(_warmup_db(), _warmup_vector_store(), return_exceptions=True)
     yield
 
 app = FastAPI(title="Nexora API", lifespan=lifespan)

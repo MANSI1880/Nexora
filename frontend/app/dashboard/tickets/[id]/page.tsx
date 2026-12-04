@@ -102,8 +102,11 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
   useEffect(() => {
     let active = true;
-    ticketsApi
-      .getById(ticketId)
+
+    const ticketPromise = ticketsApi.getById(ticketId);
+    const allTicketsPromise = ticketsApi.getAll();
+
+    ticketPromise
       .then((data) => {
         if (!active) return;
         setTicket(data);
@@ -113,9 +116,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
         setCopiedId(false);
         setCopiedSteps(false);
         setKbMatches([]);
-        setRequesterHistory([]);
         setIsSearchingKb(true);
-        setIsLoadingHistory(true);
 
         const parsed = parseTicketDescription(data.description);
         const searchQuery = [
@@ -138,34 +139,32 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
           .finally(() => {
             if (active) setIsSearchingKb(false);
           });
-
-        ticketsApi
-          .getAll()
-          .then((allTickets) => {
-            if (!active) return;
-            const related = allTickets
-              .filter((t) => t.user_id === data.user_id && t.id !== data.id)
-              .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-              .slice(0, 3);
-            setRequesterHistory(related);
-          })
-          .catch(() => {
-            if (active) setRequesterHistory([]);
-          })
-          .finally(() => {
-            if (active) setIsLoadingHistory(false);
-          });
       })
       .catch((err: unknown) => {
         if (!active) return;
         setError('Unable to load ticket details. Please try again.');
         setIsSearchingKb(false);
-        setIsLoadingHistory(false);
         console.error(err);
       })
       .finally(() => {
         if (active) setIsLoading(false);
       });
+
+    Promise.allSettled([ticketPromise, allTicketsPromise]).then(([ticketRes, allRes]) => {
+      if (!active) return;
+      if (ticketRes.status === 'fulfilled' && allRes.status === 'fulfilled') {
+        const current = ticketRes.value;
+        const related = allRes.value
+          .filter((t) => t.user_id === current.user_id && t.id !== current.id)
+          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+          .slice(0, 3);
+        setRequesterHistory(related);
+      } else {
+        setRequesterHistory([]);
+      }
+      setIsLoadingHistory(false);
+    });
+
     return () => {
       active = false;
     };

@@ -7,6 +7,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
 from app.database.config import resolve_database_url
+from app.runtime import is_test_process
 
 # On Windows, prioritize IPv4 over unreachable IPv6 addresses in DNS lookups
 if sys.platform == "win32":
@@ -34,7 +35,20 @@ if "timeout" in parsed_url.query:
     except ValueError:
         pass
 
-engine = create_async_engine(DATABASE_URL, echo=False, poolclass=NullPool, connect_args=connect_args)
+engine_kwargs: dict = {
+    "echo": False,
+    "connect_args": connect_args,
+}
+if is_test_process() or parsed_url.get_backend_name() == "sqlite":
+    # Keep NullPool in pytest/SQLite so function-scoped event loops never share connections.
+    engine_kwargs["poolclass"] = NullPool
+else:
+    engine_kwargs["pool_pre_ping"] = True
+    engine_kwargs["pool_recycle"] = 300
+    engine_kwargs["pool_size"] = 5
+    engine_kwargs["max_overflow"] = 10
+
+engine = create_async_engine(DATABASE_URL, **engine_kwargs)
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
     class_=AsyncSession,

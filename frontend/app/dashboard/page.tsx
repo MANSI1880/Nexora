@@ -67,36 +67,34 @@ export default function DashboardPage() {
   useEffect(() => {
     let active = true;
 
-    ticketsApi
-      .getAll()
-      .then((data) => {
-        if (!active) return;
-        setTickets(data);
-        setTicketsError(null);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setTicketsError(describeApiError(err, 'Unable to load tickets.').message);
-      })
-      .finally(() => {
-        if (active) setIsLoadingTickets(false);
-      });
+    async function loadDashboardData() {
+      const [ticketsResult, docsResult] = await Promise.allSettled([
+        ticketsApi.getAll(),
+        kbApi.getDocuments(),
+      ]);
+      if (!active) return;
 
-    kbApi
-      .getDocuments()
-      .then((data) => {
-        if (!active) return;
-        setDocuments(data.documents);
-        setTotalChunks(data.total_chunks);
+      if (ticketsResult.status === 'fulfilled') {
+        setTickets(ticketsResult.value);
+        setTicketsError(null);
+      } else {
+        setTicketsError(describeApiError(ticketsResult.reason, 'Unable to load tickets.').message);
+      }
+      setIsLoadingTickets(false);
+
+      if (docsResult.status === 'fulfilled') {
+        setDocuments(docsResult.value.documents);
+        setTotalChunks(docsResult.value.total_chunks);
         setDocsError(null);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setDocsError(describeApiError(err, 'Unable to load Knowledge Base index.').message);
-      })
-      .finally(() => {
-        if (active) setIsLoadingDocs(false);
-      });
+      } else {
+        setDocsError(
+          describeApiError(docsResult.reason, 'Unable to load Knowledge Base index.').message
+        );
+      }
+      setIsLoadingDocs(false);
+    }
+
+    loadDashboardData();
 
     return () => {
       active = false;
