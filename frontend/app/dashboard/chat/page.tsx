@@ -677,18 +677,6 @@ function ChatContent() {
               )}
             </button>
 
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                setShowRecentMenu(false);
-                handleNewChat();
-              }}
-              className="text-xs px-3 py-1.5"
-            >
-              New Chat
-            </Button>
-
             {showRecentMenu && (
               <div
                 role="menu"
