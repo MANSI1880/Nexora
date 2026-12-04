@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ticketsApi } from '@/lib/tickets';
@@ -17,15 +17,23 @@ import { Card } from '@/components/ui/Card';
 const emptySubscribe = () => () => {};
 const SERVER_SESSION: UserSession = { username: '', role: 'user' };
 
-type TicketFilter = 'ALL' | 'PENDING_APPROVAL' | 'APPROVED' | 'IN_PROGRESS' | 'RESOLVED';
+type TicketFilter = 'ALL' | 'PENDING_APPROVAL' | 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
 
 const FILTER_OPTIONS: { key: TicketFilter; label: string }[] = [
   { key: 'ALL', label: 'All' },
   { key: 'PENDING_APPROVAL', label: 'Pending Approval' },
-  { key: 'APPROVED', label: 'Approved' },
+  { key: 'OPEN', label: 'Open' },
   { key: 'IN_PROGRESS', label: 'In Progress' },
   { key: 'RESOLVED', label: 'Resolved' },
 ];
+
+function escapeCsvCell(value: string | number | null | undefined): string {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
 export default function TicketsPage() {
   const router = useRouter();
@@ -41,6 +49,30 @@ export default function TicketsPage() {
   const [error, setError] = useState('');
   const [activeFilter, setActiveFilter] = useState<TicketFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (searchInputRef.current) {
+        e.preventDefault();
+        searchInputRef.current.focus();
+        searchInputRef.current.select();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -95,12 +127,12 @@ export default function TicketsPage() {
 
   const countForFilter = (filterKey: TicketFilter) => {
     if (filterKey === 'ALL') return tickets.length;
-    return tickets.filter((t) => t.status.toUpperCase() === filterKey).length;
+    return tickets.filter((t) => (t.status || '').toUpperCase() === filterKey).length;
   };
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const visibleTickets = tickets
-    .filter((t) => activeFilter === 'ALL' || t.status.toUpperCase() === activeFilter)
+    .filter((t) => activeFilter === 'ALL' || (t.status || '').toUpperCase() === activeFilter)
     .filter((t) => {
       if (!normalizedQuery) return true;
       const readableTitle = formatTicketTitle(t.title).toLowerCase();
@@ -113,6 +145,34 @@ export default function TicketsPage() {
     })
     .slice()
     .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+
+  const handleExportCsv = () => {
+    if (visibleTickets.length === 0) return;
+    const headers = ['Ticket ID', 'Title', 'Status', 'Priority', 'Requester ID', 'Created At', 'Updated At'];
+    const rows = visibleTickets.map((t) =>
+      [
+        t.id,
+        formatTicketTitle(t.title),
+        formatTicketStatus(t.status, !isStaff),
+        formatTicketPriority(t.priority),
+        t.user_id,
+        t.created_at,
+        t.updated_at,
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    const csvContent = [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', 'nexora-tickets-export.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="py-7 px-6 max-w-7xl mx-auto space-y-5">
@@ -138,9 +198,13 @@ export default function TicketsPage() {
         </Link>
       </div>
 
-      {/* Underline Tabs + Search Toolbar */}
-      <div className="border-b border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div className="flex items-center gap-5 overflow-x-auto -mb-px">
+      {/* Linear-style Command Bar: Segmented Status Tabs + Search + CSV Export */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div
+          className="inline-flex items-center gap-1 bg-slate-100/80 p-1 rounded-lg overflow-x-auto max-w-full"
+          role="tablist"
+          aria-label="Filter tickets by status"
+        >
           {FILTER_OPTIONS.map((opt) => {
             const count = countForFilter(opt.key);
             const isSelected = activeFilter === opt.key;
@@ -148,38 +212,67 @@ export default function TicketsPage() {
               <button
                 key={opt.key}
                 type="button"
+                role="tab"
+                aria-selected={isSelected}
                 onClick={() => setActiveFilter(opt.key)}
-                className={`inline-flex items-center gap-1.5 py-2.5 text-xs font-medium border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   isSelected
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900 border border-transparent'
                 }`}
               >
                 <span>{opt.label}</span>
-                <span className="text-[11px] tabular-nums text-slate-400">{count}</span>
+                <span
+                  className={`text-[11px] tabular-nums ${
+                    isSelected ? 'text-blue-600 font-semibold' : 'text-slate-400'
+                  }`}
+                >
+                  {count}
+                </span>
               </button>
             );
           })}
         </div>
 
-        <div className="relative pb-2 md:pb-1.5 shrink-0">
-          <svg
-            className="w-4 h-4 text-slate-400 absolute left-2.5 top-2 pointer-events-none"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.75}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="relative flex-1 sm:flex-initial">
+            <svg
+              className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.75}
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search tickets..."
+              aria-label="Search tickets"
+              className="h-8 w-full sm:w-64 pl-8 pr-8 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-200 rounded-md focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+            />
+            <kbd
+              aria-hidden="true"
+              className="border border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-400 px-1.5 py-0.5 rounded absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none leading-none"
+            >
+              /
+            </kbd>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={visibleTickets.length === 0}
+            className="inline-flex items-center gap-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium px-3 py-2 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0 h-8"
           >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search tickets..."
-            aria-label="Search tickets"
-            className="h-8 w-full md:w-60 pl-8 pr-2.5 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
-          />
+            <svg className="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+            </svg>
+            <span>Export CSV</span>
+          </button>
         </div>
       </div>
 
