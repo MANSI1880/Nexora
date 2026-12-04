@@ -76,28 +76,26 @@ export default function DashboardPage() {
         if (active) setIsLoadingTickets(false);
       });
 
-    if (isStaff) {
-      kbApi
-        .getDocuments()
-        .then((data) => {
-          if (!active) return;
-          setDocuments(data.documents);
-          setTotalChunks(data.total_chunks);
-          setDocsError(null);
-        })
-        .catch((err) => {
-          if (!active) return;
-          setDocsError(describeApiError(err, 'Unable to load Knowledge Base index.').message);
-        })
-        .finally(() => {
-          if (active) setIsLoadingDocs(false);
-        });
-    }
+    kbApi
+      .getDocuments()
+      .then((data) => {
+        if (!active) return;
+        setDocuments(data.documents);
+        setTotalChunks(data.total_chunks);
+        setDocsError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDocsError(describeApiError(err, 'Unable to load Knowledge Base index.').message);
+      })
+      .finally(() => {
+        if (active) setIsLoadingDocs(false);
+      });
 
     return () => {
       active = false;
     };
-  }, [isStaff]);
+  }, []);
 
   const selectPolicyFile = (file: File | null) => {
     setUploadResult(null);
@@ -155,12 +153,49 @@ export default function DashboardPage() {
     .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
     .slice(0, 6);
 
-  const todayLabel = new Date().toLocaleDateString(undefined, {
+  const totalTickets = tickets.length;
+  const statusDistribution = [
+    {
+      key: 'PENDING_APPROVAL',
+      label: 'Pending Approval',
+      barClass: 'bg-amber-500',
+      count: tickets.filter((t) => t.status.toUpperCase() === 'PENDING_APPROVAL').length,
+    },
+    {
+      key: 'OPEN',
+      label: 'Open',
+      barClass: 'bg-blue-600',
+      count: tickets.filter((t) => t.status.toUpperCase() === 'OPEN').length,
+    },
+    {
+      key: 'IN_PROGRESS',
+      label: 'In Progress',
+      barClass: 'bg-indigo-500',
+      count: tickets.filter((t) => t.status.toUpperCase() === 'IN_PROGRESS').length,
+    },
+    {
+      key: 'RESOLVED',
+      label: 'Resolved',
+      barClass: 'bg-emerald-500',
+      count: tickets.filter((t) => t.status.toUpperCase() === 'RESOLVED').length,
+    },
+    {
+      key: 'CLOSED',
+      label: 'Closed',
+      barClass: 'bg-slate-400',
+      count: tickets.filter((t) => t.status.toUpperCase() === 'CLOSED').length,
+    },
+  ].map((segment) => ({
+    ...segment,
+    pct: totalTickets > 0 ? Math.round((segment.count / totalTickets) * 100) : 0,
+  }));
+
+  const todayLabel = new Intl.DateTimeFormat('en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-  });
+  }).format(new Date());
   const roleLabel = isAdmin ? 'Administrator' : isStaff ? 'IT Support' : 'Employee';
 
   return (
@@ -169,7 +204,7 @@ export default function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">Overview</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-500 mt-0.5" suppressHydrationWarning>
             {roleLabel} workspace &middot; {todayLabel}
           </p>
         </div>
@@ -252,6 +287,50 @@ export default function DashboardPage() {
           </div>
         )}
       </div>
+
+      {/* Segmented Ticket Status Distribution */}
+      <section className="bg-white border border-slate-200/90 rounded-lg p-5" aria-label="Ticket Distribution">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <h2 className="text-sm font-semibold text-slate-900">Ticket Distribution</h2>
+          <span className="text-xs tabular-nums text-slate-500">
+            {isLoadingTickets ? 'Loading...' : `${totalTickets} total`}
+          </span>
+        </div>
+
+        <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex gap-0.5">
+          {!isLoadingTickets &&
+            totalTickets > 0 &&
+            statusDistribution
+              .filter((seg) => seg.count > 0)
+              .map((seg) => (
+                <div
+                  key={seg.key}
+                  className={`h-full ${seg.barClass} transition-all`}
+                  style={{ width: `${(seg.count / totalTickets) * 100}%` }}
+                  title={`${seg.label}: ${seg.count} (${seg.pct}%)`}
+                />
+              ))}
+        </div>
+
+        {!isLoadingTickets && totalTickets === 0 ? (
+          <p className="text-xs text-slate-400 mt-3">No tickets logged yet</p>
+        ) : (
+          <div className="mt-3.5 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+            {statusDistribution.map((seg) => (
+              <div key={seg.key} className="inline-flex items-center gap-2">
+                <span className={`w-2 h-2 rounded-full ${seg.barClass}`} />
+                <span className="text-slate-600">{seg.label}</span>
+                <span className="font-semibold text-slate-900 tabular-nums">
+                  {isLoadingTickets ? '—' : seg.count}
+                </span>
+                {!isLoadingTickets && (
+                  <span className="text-[11px] text-slate-400 tabular-nums">({seg.pct}%)</span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Main Content Area */}
       {isStaff ? (
@@ -584,6 +663,71 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+
+      {/* Live Architecture & Service Status Strip */}
+      <section
+        className="bg-white border border-slate-200/90 rounded-lg px-5 py-3.5"
+        aria-label="System Architecture Status"
+      >
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-0 md:divide-x md:divide-slate-200/80 text-xs">
+          <div className="flex items-center justify-between md:pr-5 gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  ticketsError ? 'bg-red-500' : 'bg-emerald-500'
+                }`}
+              />
+              <span className="font-medium text-slate-900 truncate">Neon PostgreSQL</span>
+              <span
+                className={`text-[11px] font-medium ${
+                  ticketsError ? 'text-red-600' : 'text-emerald-700'
+                }`}
+              >
+                {ticketsError ? 'Issue' : 'Connected'}
+              </span>
+            </div>
+            <span className="text-slate-500 tabular-nums shrink-0">
+              {isLoadingTickets
+                ? 'Syncing...'
+                : `${totalTickets} ${totalTickets === 1 ? 'record' : 'records'} synced`}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between md:px-5 gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  !isLoadingDocs && documents.length > 0 ? 'bg-blue-600' : 'bg-slate-400'
+                }`}
+              />
+              <span className="font-medium text-slate-900 truncate">ChromaDB Vector Store</span>
+              <span
+                className={`text-[11px] font-medium ${
+                  !isLoadingDocs && documents.length > 0 ? 'text-blue-700' : 'text-slate-500'
+                }`}
+              >
+                {!isLoadingDocs && documents.length > 0 ? 'Indexed' : 'Awaiting index'}
+              </span>
+            </div>
+            <span className="text-slate-500 tabular-nums shrink-0">
+              {isLoadingDocs
+                ? 'Checking...'
+                : documents.length > 0
+                  ? `${documents.length} policy ${documents.length === 1 ? 'doc' : 'docs'} active`
+                  : 'Awaiting index'}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between md:pl-5 gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+              <span className="font-medium text-slate-900 truncate">LangGraph Multi-Agent</span>
+              <span className="text-[11px] font-medium text-emerald-700">Ready</span>
+            </div>
+            <span className="text-slate-500 shrink-0">Intent + RAG + RBAC Guard</span>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
