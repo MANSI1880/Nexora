@@ -180,3 +180,8 @@ npx tsc --noEmit
 2. AI Chat & Agent X-Ray Observability
 3. Tickets Command Bar & CSV Audit Export
 4. Maker-Checker Governance & Audit Trail
+
+- **Step 1 (Command Center):** Login as Admin to inspect live status distribution and Neon/ChromaDB/LangGraph health.
+- **Step 2 (AI Chat & X-Ray):** Trigger a Quick-Start scenario and inspect Agent X-Ray intent routing and cited policy chunks.
+- **Step 3 (Tickets & Export):** Filter tickets via status tabs or '/' search and export audit CSV.
+- **Step 4 (Maker-Checker):** Approve/reject a pending ticket with decision rationale and verify the Audit Timeline.
