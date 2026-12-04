@@ -43,6 +43,11 @@ def get_cors_origins(cors_env: str | None = None) -> list[str]:
             origins.append(normalized)
     return origins if origins else DEFAULT_CORS_ORIGINS.copy()
 
+def get_cors_origin_regex(regex_env: str | None = None) -> str | None:
+    raw = regex_env if regex_env is not None else os.getenv("CORS_ORIGIN_REGEX")
+    cleaned = (raw or "").strip()
+    return cleaned or None
+
 async def _warmup_db() -> None:
     if is_test_process():
         return
@@ -87,6 +92,7 @@ app = FastAPI(title="Nexora API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_cors_origins(),
+    allow_origin_regex=get_cors_origin_regex(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

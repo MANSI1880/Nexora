@@ -2,10 +2,13 @@ services:
   - type: web
     name: nexora-backend
     runtime: docker
+    plan: free
     dockerfilePath: ./backend/Dockerfile
     dockerContext: .
     healthCheckPath: /health
     envVars:
+      - key: PORT
+        value: "8000"
       - key: DATABASE_URL
         sync: false
       - key: GEMINI_API_KEY
@@ -17,18 +20,20 @@ services:
       - key: KNOWLEDGE_BASE_DIR
         value: /app/knowledge-base
       - key: CORS_ORIGINS
-        fromService:
-          type: web
-          name: nexora-frontend
-          property: host
+        value: https://nexora-frontend.onrender.com
+      - key: CORS_ORIGIN_REGEX
+        value: ^https://nexora-frontend(-[a-z0-9]+)?\.onrender\.com$
 
   - type: web
     name: nexora-frontend
     runtime: docker
+    plan: free
     dockerfilePath: ./frontend/Dockerfile
     dockerContext: ./frontend
     healthCheckPath: /
     envVars:
+      - key: PORT
+        value: "3000"
       - key: NEXT_PUBLIC_API_URL
         fromService:
           type: web

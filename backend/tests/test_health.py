@@ -2,7 +2,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from unittest.mock import patch, AsyncMock
 
-from app.main import app, get_cors_origins
+from app.main import app, get_cors_origin_regex, get_cors_origins
 
 @pytest.mark.asyncio
 async def test_health_endpoint_success():
@@ -64,3 +64,11 @@ def test_cors_normalizes_bare_render_hostnames():
         "https://nexora-frontend.onrender.com",
         "http://localhost:3000",
     ]
+
+def test_cors_origin_regex():
+    assert get_cors_origin_regex(None) is None
+    assert get_cors_origin_regex("   ") is None
+    assert (
+        get_cors_origin_regex(r"^https://nexora-frontend(-[a-z0-9]+)?\.onrender\.com$")
+        == r"^https://nexora-frontend(-[a-z0-9]+)?\.onrender\.com$"
+    )
