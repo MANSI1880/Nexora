@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ticketsApi } from '@/lib/tickets';
 import { getUserSession, UserSession } from '@/lib/auth';
+import { formatIstDateTime, parseUtcTimestamp } from '@/lib/dateTime';
 import {
   formatTicketPriority,
   formatTicketStatus,
@@ -144,11 +145,11 @@ export default function TicketsPage() {
       );
     })
     .slice()
-    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+    .sort((a, b) => parseUtcTimestamp(b.updated_at).getTime() - parseUtcTimestamp(a.updated_at).getTime());
 
   const handleExportCsv = () => {
     if (visibleTickets.length === 0) return;
-    const headers = ['Ticket ID', 'Title', 'Status', 'Priority', 'Requester ID', 'Created At', 'Updated At'];
+    const headers = ['Ticket ID', 'Title', 'Status', 'Priority', 'Requester ID', 'Created At (IST)', 'Updated At (IST)'];
     const rows = visibleTickets.map((t) =>
       [
         t.id,
@@ -156,8 +157,8 @@ export default function TicketsPage() {
         formatTicketStatus(t.status, !isStaff),
         formatTicketPriority(t.priority),
         t.user_id,
-        t.created_at,
-        t.updated_at,
+        formatIstDateTime(t.created_at, { includeYear: true }),
+        formatIstDateTime(t.updated_at, { includeYear: true }),
       ]
         .map(escapeCsvCell)
         .join(',')
@@ -361,7 +362,7 @@ export default function TicketsPage() {
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums text-slate-500 whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
-                        <span>{new Date(ticket.updated_at).toLocaleDateString()}</span>
+                        <span>{formatIstDateTime(ticket.updated_at)}</span>
                         <svg
                           className="w-3.5 h-3.5 text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all"
                           viewBox="0 0 24 24"

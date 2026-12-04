@@ -72,3 +72,30 @@ def test_cors_origin_regex():
         get_cors_origin_regex(r"^https://nexora-frontend(-[a-z0-9]+)?\.onrender\.com$")
         == r"^https://nexora-frontend(-[a-z0-9]+)?\.onrender\.com$"
     )
+
+def test_schemas_serialize_naive_datetimes_as_utc_z():
+    from datetime import datetime
+    from app.schemas.chat import ChatMessageItem, ConversationSummary
+    from app.schemas.ticket import ApprovalResponse, TicketResponse
+    from app.schemas.user import UserResponse
+
+    naive = datetime(2026, 12, 4, 11, 0, 0)
+    ticket_json = TicketResponse(
+        id=1, title="VPN", description="Help", priority="MEDIUM", status="OPEN", user_id=1,
+        created_at=naive, updated_at=naive
+    ).model_dump_json()
+    approval_json = ApprovalResponse(
+        id=1, ticket_id=1, approver_id=2, status="APPROVED", created_at=naive, updated_at=naive
+    ).model_dump_json()
+    user_json = UserResponse(
+        id=1, username="user0001", email="user0001@gla.ac.in", role="user", is_active=True, created_at=naive
+    ).model_dump_json()
+    msg_json = ChatMessageItem(
+        id=1, conversation_id="c1", role="assistant", content="Hi", created_at=naive
+    ).model_dump_json()
+    conv_json = ConversationSummary(
+        id="c1", title="VPN", created_at=naive, updated_at=naive
+    ).model_dump_json()
+
+    for payload in (ticket_json, approval_json, user_json, msg_json, conv_json):
+        assert "2026-12-04T11:00:00Z" in payload

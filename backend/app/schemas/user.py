@@ -2,9 +2,9 @@ import re
 
 from pydantic import BaseModel, EmailStr, field_validator
 from typing import Optional
-from datetime import datetime
 
 from app.auth.security import BCRYPT_MAX_PASSWORD_BYTES
+from app.schemas.types import UtcDatetime
 
 MIN_PASSWORD_LENGTH = 12
 # 3-50 characters; letters, digits, dot, underscore, hyphen; must start with a letter or digit.
@@ -50,6 +50,6 @@ class UserResponse(UserBase):
     id: int
     role: str
     is_active: bool
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = {"from_attributes": True}

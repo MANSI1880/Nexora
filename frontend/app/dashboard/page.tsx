@@ -4,6 +4,7 @@ import React, { useEffect, useState, useRef, useCallback, useSyncExternalStore }
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { getUserSession, UserSession } from '@/lib/auth';
+import { formatIstDateTime, formatIstTodayLabel, parseUtcTimestamp } from '@/lib/dateTime';
 import { kbApi, KbSearchMatch } from '@/lib/kb';
 import { ticketsApi } from '@/lib/tickets';
 import { describeApiError } from '@/lib/apiErrors';
@@ -201,7 +202,7 @@ export default function DashboardPage() {
   ).length;
 
   const recentTickets = [...tickets]
-    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+    .sort((a, b) => parseUtcTimestamp(b.updated_at).getTime() - parseUtcTimestamp(a.updated_at).getTime())
     .slice(0, 6);
 
   const totalTickets = tickets.length;
@@ -260,12 +261,7 @@ export default function DashboardPage() {
     pct: totalTickets > 0 ? Math.round((segment.count / totalTickets) * 100) : 0,
   }));
 
-  const todayLabel = new Intl.DateTimeFormat('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(new Date());
+  const todayLabel = formatIstTodayLabel();
   const roleLabel = isAdmin ? 'Administrator' : isStaff ? 'IT Support' : 'Employee';
 
   return (
@@ -474,7 +470,7 @@ export default function DashboardPage() {
                           </span>
                         </td>
                         <td className="px-4 py-2.5 text-right text-xs tabular-nums text-slate-500 whitespace-nowrap">
-                          {new Date(ticket.updated_at).toLocaleDateString()}
+                          {formatIstDateTime(ticket.updated_at)}
                         </td>
                       </tr>
                     ))}
@@ -761,7 +757,7 @@ export default function DashboardPage() {
                           </span>
                         </td>
                         <td className="px-4 py-2.5 text-right text-xs tabular-nums text-slate-500 whitespace-nowrap">
-                          {new Date(ticket.updated_at).toLocaleDateString()}
+                          {formatIstDateTime(ticket.updated_at)}
                         </td>
                       </tr>
                     ))}

@@ -1,8 +1,8 @@
 from pydantic import BaseModel, StringConstraints, field_validator
 from typing import Annotated, Optional
-from datetime import datetime
 
 from app.models.ticket import TicketPriority, TicketStatus
+from app.schemas.types import UtcDatetime
 
 TITLE_MIN_LENGTH = 3
 TITLE_MAX_LENGTH = 200
@@ -41,8 +41,8 @@ class TicketResponse(TicketBase):
     priority: str
     status: str
     user_id: int
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
     model_config = {"from_attributes": True}
 
@@ -51,7 +51,7 @@ class ApprovalResponse(BaseModel):
     ticket_id: int
     approver_id: int
     status: str
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
     model_config = {"from_attributes": True}

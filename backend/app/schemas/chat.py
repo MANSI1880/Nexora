@@ -1,6 +1,7 @@
-from datetime import datetime
 from pydantic import BaseModel, Field, StringConstraints
 from typing import Annotated, List, Literal, Optional
+
+from app.schemas.types import UtcDatetime
 
 MESSAGE_MAX_LENGTH = 4_000
 
@@ -63,7 +64,7 @@ class ChatMessageItem(BaseModel):
     ticket_id: Optional[str] = None
     action: Optional[str] = None
     client_message_id: Optional[str] = None
-    created_at: datetime
+    created_at: UtcDatetime
     agent_trace: Optional[AgentTrace] = None
 
     model_config = {"from_attributes": True}
@@ -71,8 +72,8 @@ class ChatMessageItem(BaseModel):
 class ConversationSummary(BaseModel):
     id: str
     title: str
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     message_count: int = 0
     last_message: Optional[str] = None
 

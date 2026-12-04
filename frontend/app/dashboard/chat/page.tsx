@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore, 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { chatApi } from '@/lib/chat';
+import { formatIstDateTime } from '@/lib/dateTime';
 import { getUserSession, recordSelfRaisedTicket, UserSession } from '@/lib/auth';
 import { describeApiError } from '@/lib/apiErrors';
 import { describeOutcome } from '@/lib/chatOutcome';
@@ -617,7 +618,7 @@ function ChatContent() {
                   <div className="truncate mr-2 flex-1">
                     <p className="truncate font-medium">{conv.title || 'Support Session'}</p>
                     <p className="text-[10px] text-slate-500 truncate">
-                      {new Date(conv.updated_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                      {formatIstDateTime(conv.updated_at)}
                     </p>
                   </div>
                   <button
@@ -726,10 +727,7 @@ function ChatContent() {
                               <span className="truncate">{conv.title || 'Support Session'}</span>
                             </div>
                             <span className="text-[10px] tabular-nums text-slate-400 shrink-0">
-                              {new Date(conv.updated_at).toLocaleDateString([], {
-                                month: 'short',
-                                day: 'numeric',
-                              })}
+                              {formatIstDateTime(conv.updated_at)}
                             </span>
                           </button>
                         </li>

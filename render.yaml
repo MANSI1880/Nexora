@@ -9,6 +9,8 @@ services:
     envVars:
       - key: PORT
         value: "8000"
+      - key: TZ
+        value: Asia/Kolkata
       - key: DATABASE_URL
         sync: false
       - key: GEMINI_API_KEY
@@ -34,6 +36,8 @@ services:
     envVars:
       - key: PORT
         value: "3000"
+      - key: TZ
+        value: Asia/Kolkata
       - key: NEXT_PUBLIC_API_URL
         fromService:
           type: web

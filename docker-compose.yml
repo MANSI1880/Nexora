@@ -16,6 +16,7 @@ services:
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in the root .env - see .env.example}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - ENVIRONMENT=development
+      - TZ=Asia/Kolkata
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -42,6 +43,8 @@ services:
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    environment:
+      - TZ=Asia/Kolkata
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

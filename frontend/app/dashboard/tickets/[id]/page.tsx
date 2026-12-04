@@ -7,6 +7,7 @@ import { kbApi, KbSearchMatch, KbSuggestFixResponse } from '@/lib/kb';
 import { ticketsApi } from '@/lib/tickets';
 import { getUserSession, isKnownSelfRaisedTicket, recordSelfRaisedTicket, UserSession } from '@/lib/auth';
 import { describeApiError } from '@/lib/apiErrors';
+import { formatIstDateTime, parseUtcTimestamp } from '@/lib/dateTime';
 import {
   formatTicketPriority,
   formatTicketStatus,
@@ -156,7 +157,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
         const current = ticketRes.value;
         const related = allRes.value
           .filter((t) => t.user_id === current.user_id && t.id !== current.id)
-          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+          .sort((a, b) => parseUtcTimestamp(b.created_at).getTime() - parseUtcTimestamp(a.created_at).getTime())
           .slice(0, 3);
         setRequesterHistory(related);
       } else {
@@ -267,18 +268,8 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
   const isApprovalRouted =
     ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'].includes(statusUpper) ||
     /^Approval request/i.test(ticket.title);
-  const formattedCreatedAt = new Date(ticket.created_at).toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  const formattedUpdatedAt = new Date(ticket.updated_at).toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const formattedCreatedAt = formatIstDateTime(ticket.created_at);
+  const formattedUpdatedAt = formatIstDateTime(ticket.updated_at);
 
   const handleCopyTicketId = async () => {
     try {
@@ -593,11 +584,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
                         <div className="flex items-center gap-3 shrink-0">
                           <span className="tabular-nums text-slate-400">
-                            {new Date(item.created_at).toLocaleDateString([], {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                            })}
+                            {formatIstDateTime(item.created_at, { includeYear: true })}
                           </span>
                           <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                             <span className={`w-1.5 h-1.5 rounded-full ${getTicketStatusDotClass(item.status)}`} />
