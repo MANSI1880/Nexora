@@ -4,7 +4,7 @@ import React, { useEffect, useState, useRef, useCallback, useSyncExternalStore }
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { getUserSession, UserSession } from '@/lib/auth';
-import { kbApi } from '@/lib/kb';
+import { kbApi, KbSearchMatch } from '@/lib/kb';
 import { ticketsApi } from '@/lib/tickets';
 import { describeApiError } from '@/lib/apiErrors';
 import {
@@ -44,6 +44,12 @@ export default function DashboardPage() {
   const [uploadResult, setUploadResult] = useState<KbUploadResponse | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [previewDoc, setPreviewDoc] = useState<KbDocumentItem | null>(null);
+  const [previewMatches, setPreviewMatches] = useState<KbSearchMatch[]>([]);
+  const [isLoadingPreview, setIsLoadingPreview] = useState<boolean>(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewSeqRef = useRef<number>(0);
 
   const refreshDocuments = useCallback(async () => {
     try {
@@ -136,6 +142,53 @@ export default function DashboardPage() {
       setUploadError(describeApiError(err, 'Failed to index policy document.').message);
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const handleSelectPolicyDoc = async (doc: KbDocumentItem) => {
+    if (previewDoc?.source === doc.source) {
+      previewSeqRef.current += 1;
+      setPreviewDoc(null);
+      setPreviewMatches([]);
+      setPreviewError(null);
+      setIsLoadingPreview(false);
+      return;
+    }
+
+    const requestSeq = ++previewSeqRef.current;
+    setPreviewDoc(doc);
+    setPreviewMatches([]);
+    setPreviewError(null);
+    setIsLoadingPreview(true);
+
+    const strippedName = doc.source.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    const primaryQuery = doc.title && doc.title.trim() ? doc.title.trim() : strippedName || doc.source;
+
+    try {
+      let res = await kbApi.search(primaryQuery, 2);
+      if (
+        (!res.matches || res.matches.length === 0) &&
+        strippedName &&
+        strippedName.toLowerCase() !== primaryQuery.toLowerCase()
+      ) {
+        res = await kbApi.search(strippedName, 2);
+      }
+      if (previewSeqRef.current !== requestSeq) return;
+
+      const allMatches = res.matches || [];
+      const docMatches = allMatches.filter(
+        (m) =>
+          m.source.toLowerCase() === (doc.title || '').toLowerCase() ||
+          m.source.toLowerCase() === doc.source.toLowerCase()
+      );
+      setPreviewMatches(docMatches.length > 0 ? docMatches : allMatches);
+    } catch (err) {
+      if (previewSeqRef.current !== requestSeq) return;
+      setPreviewError(describeApiError(err, 'Unable to load policy preview.').message);
+    } finally {
+      if (previewSeqRef.current === requestSeq) {
+        setIsLoadingPreview(false);
+      }
     }
   };
 
@@ -554,14 +607,88 @@ export default function DashboardPage() {
               ) : documents.length === 0 ? (
                 <div className="text-xs text-slate-500">No indexed documents.</div>
               ) : (
-                <ul className="divide-y divide-slate-200/80 max-h-64 overflow-y-auto">
-                  {documents.map((doc) => (
-                    <li key={doc.source} className="py-2 flex items-center justify-between gap-3 text-xs">
-                      <span className="font-mono text-slate-700 truncate">{doc.source}</span>
-                      <span className="tabular-nums text-slate-500 shrink-0">{doc.chunk_count} chunks</span>
-                    </li>
-                  ))}
-                </ul>
+                <div>
+                  <ul className="space-y-1 max-h-64 overflow-y-auto">
+                    {documents.map((doc) => {
+                      const isSelected = previewDoc?.source === doc.source;
+                      return (
+                        <li key={doc.source}>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectPolicyDoc(doc)}
+                            aria-expanded={isSelected}
+                            className={`w-full px-2.5 py-2 rounded-md border flex items-center justify-between gap-3 text-xs text-left transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-blue-50/60 border-blue-200/80 text-slate-900'
+                                : 'border-transparent hover:bg-slate-50 text-slate-700'
+                            }`}
+                          >
+                            <span className="font-mono truncate">{doc.source}</span>
+                            <span className="tabular-nums text-slate-500 shrink-0">
+                              {doc.chunk_count} chunks
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  {previewDoc && (
+                    <div
+                      className="bg-slate-50/90 border border-slate-200/80 rounded-md p-3.5 mt-3 space-y-2.5"
+                      aria-label="Indexed Policy Preview"
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 pb-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono text-xs font-semibold text-slate-900 truncate">
+                            {previewDoc.source}
+                          </span>
+                          <span className="bg-blue-50 text-blue-700 border border-blue-200/80 text-[11px] font-medium px-2 py-0.5 rounded-full tabular-nums shrink-0">
+                            {previewDoc.chunk_count} chunks
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            previewSeqRef.current += 1;
+                            setPreviewDoc(null);
+                            setPreviewMatches([]);
+                            setPreviewError(null);
+                            setIsLoadingPreview(false);
+                          }}
+                          className="text-xs text-slate-500 hover:text-slate-900 px-2 py-0.5 rounded hover:bg-slate-200/60 transition-colors cursor-pointer shrink-0"
+                        >
+                          Close
+                        </button>
+                      </div>
+
+                      {isLoadingPreview ? (
+                        <p className="text-xs text-slate-500">
+                          Loading indexed policy chunks...
+                        </p>
+                      ) : previewError ? (
+                        <p className="text-xs text-red-600" role="alert">
+                          {previewError}
+                        </p>
+                      ) : previewMatches.length > 0 ? (
+                        <div className="space-y-2">
+                          {previewMatches.map((match, idx) => (
+                            <div
+                              key={`${match.source}-${idx}`}
+                              className="bg-white border border-slate-200/70 rounded p-2.5 text-xs leading-relaxed text-slate-700"
+                            >
+                              {match.snippet}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-500">
+                          No previewable text chunk returned for this document.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </section>
