@@ -66,12 +66,41 @@ def test_cors_normalizes_bare_render_hostnames():
     ]
 
 def test_cors_origin_regex():
-    assert get_cors_origin_regex(None) is None
-    assert get_cors_origin_regex("   ") is None
+    import re
+    from app.main import DEFAULT_PROD_CORS_ORIGIN_REGEX
+
+    assert get_cors_origin_regex(None, environment="development") is None
+    assert get_cors_origin_regex("   ", environment="development") is None
+    assert get_cors_origin_regex(None, environment="production") == DEFAULT_PROD_CORS_ORIGIN_REGEX
     assert (
-        get_cors_origin_regex(r"^https://nexora-frontend(-[a-z0-9]+)?\.onrender\.com$")
-        == r"^https://nexora-frontend(-[a-z0-9]+)?\.onrender\.com$"
+        get_cors_origin_regex(r"^https://([a-z0-9-]+\.vercel\.app|nexora-frontend(-[a-z0-9]+)?\.onrender\.com)$")
+        == DEFAULT_PROD_CORS_ORIGIN_REGEX
     )
+    pattern = re.compile(DEFAULT_PROD_CORS_ORIGIN_REGEX)
+    assert pattern.match("https://nexora.vercel.app")
+    assert pattern.match("https://nexora-git-main-mansi1880.vercel.app")
+    assert pattern.match("https://nexora-frontend.onrender.com")
+    assert pattern.match("https://nexora-frontend-a1b2.onrender.com")
+    assert not pattern.match("https://evil.com")
+    assert not pattern.match("https://evil.onrender.com")
+
+
+def test_normalize_database_url_for_neon_and_local():
+    from app.database.connection import _normalize_database_url
+
+    url, args = _normalize_database_url(
+        "postgresql://user:secret@ep-demo.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    )
+    assert url == "postgresql+asyncpg://user:secret@ep-demo.aws.neon.tech/neondb"
+    assert args == {"ssl": "require"}
+
+    url_pg, args_pg = _normalize_database_url("postgres://user:secret@host/db?sslmode=require&timeout=5")
+    assert url_pg == "postgresql+asyncpg://user:secret@host/db?timeout=5"
+    assert args_pg == {"timeout": 5.0, "ssl": "require"}
+
+    local_url, local_args = _normalize_database_url("postgresql+asyncpg://user:pass@localhost:5432/nexora_db")
+    assert local_url == "postgresql+asyncpg://user:pass@localhost:5432/nexora_db"
+    assert local_args == {}
 
 def test_schemas_serialize_naive_datetimes_as_utc_z():
     from datetime import datetime

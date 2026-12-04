@@ -24,16 +24,43 @@ root_env_path = os.path.join(os.path.dirname(__file__), "../../../.env")
 load_dotenv(root_env_path)
 load_dotenv(env_path)
 
-# DATABASE_URL (or the local default); in a test process, a validated local TEST_DATABASE_URL instead.
-DATABASE_URL = resolve_database_url()
+def _normalize_database_url(raw_url: str) -> tuple[str, dict]:
+    """Normalize PostgreSQL URLs to asyncpg and map SSL query options into connect_args."""
+    url_str = (raw_url or "").strip()
+    if url_str.startswith("postgres://"):
+        url_str = "postgresql+asyncpg://" + url_str[len("postgres://"):]
+    elif url_str.startswith("postgresql://"):
+        url_str = "postgresql+asyncpg://" + url_str[len("postgresql://"):]
 
+    parsed = make_url(url_str)
+    connect_args: dict = {}
+    query = dict(parsed.query)
+
+    if "timeout" in query:
+        try:
+            connect_args["timeout"] = float(query["timeout"])
+        except ValueError:
+            pass
+
+    sslmode = query.pop("sslmode", None)
+    ssl_param = query.pop("ssl", None)
+    query.pop("channel_binding", None)
+
+    if sslmode and str(sslmode).lower() in ("require", "verify-ca", "verify-full"):
+        connect_args["ssl"] = "require"
+    elif ssl_param and str(ssl_param).lower() in ("require", "true", "1"):
+        connect_args["ssl"] = "require"
+
+    if parsed.get_backend_name() == "postgresql" and parsed.drivername != "postgresql+asyncpg":
+        parsed = parsed.set(drivername="postgresql+asyncpg")
+
+    clean_url = parsed.set(query=query).render_as_string(hide_password=False)
+    return clean_url, connect_args
+
+
+# DATABASE_URL (or the local default); in a test process, a validated local TEST_DATABASE_URL instead.
+DATABASE_URL, connect_args = _normalize_database_url(resolve_database_url())
 parsed_url = make_url(DATABASE_URL)
-connect_args = {}
-if "timeout" in parsed_url.query:
-    try:
-        connect_args["timeout"] = float(parsed_url.query["timeout"])
-    except ValueError:
-        pass
 
 engine_kwargs: dict = {
     "echo": False,

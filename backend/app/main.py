@@ -43,10 +43,22 @@ def get_cors_origins(cors_env: str | None = None) -> list[str]:
             origins.append(normalized)
     return origins if origins else DEFAULT_CORS_ORIGINS.copy()
 
-def get_cors_origin_regex(regex_env: str | None = None) -> str | None:
+DEFAULT_PROD_CORS_ORIGIN_REGEX = (
+    r"^https://([a-z0-9-]+\.vercel\.app|nexora-frontend(-[a-z0-9]+)?\.onrender\.com)$"
+)
+
+def get_cors_origin_regex(
+    regex_env: str | None = None,
+    environment: str | None = None,
+) -> str | None:
     raw = regex_env if regex_env is not None else os.getenv("CORS_ORIGIN_REGEX")
     cleaned = (raw or "").strip()
-    return cleaned or None
+    if cleaned:
+        return cleaned
+    env_name = (environment if environment is not None else os.getenv("ENVIRONMENT", "")).strip().lower()
+    if env_name == "production":
+        return DEFAULT_PROD_CORS_ORIGIN_REGEX
+    return None
 
 async def _warmup_db() -> None:
     if is_test_process():
