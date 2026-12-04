@@ -10,8 +10,8 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://user:password@db:5432/nexora_db
-      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://user:password@db:5432/nexora_db}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       # No default: set JWT_SECRET in the root .env (see .env.example for how to generate one)
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in the root .env - see .env.example}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
@@ -28,7 +28,7 @@ services:
       dockerfile: backend/Dockerfile
     command: ["alembic", "upgrade", "head"]
     environment:
-      - DATABASE_URL=postgresql+asyncpg://user:password@db:5432/nexora_db
+      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://user:password@db:5432/nexora_db}
     healthcheck:
       disable: true
     restart: "no"
