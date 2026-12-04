@@ -17,11 +17,26 @@ from app.security.request_limits import RequestBodyLimitMiddleware
 
 DEFAULT_CORS_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
+def _normalize_cors_origin(origin: str) -> str:
+    cleaned = origin.strip().rstrip("/")
+    if not cleaned:
+        return ""
+    if cleaned.lower().startswith(("http://", "https://")):
+        return cleaned
+    return f"https://{cleaned}"
+
 def get_cors_origins(cors_env: str | None = None) -> list[str]:
     raw = cors_env if cors_env is not None else os.getenv("CORS_ORIGINS")
     if not raw:
         return DEFAULT_CORS_ORIGINS.copy()
-    origins = [origin.strip() for origin in raw.split(",") if origin.strip() and origin.strip() != "*"]
+    origins = []
+    for origin in raw.split(","):
+        token = origin.strip()
+        if not token or token == "*":
+            continue
+        normalized = _normalize_cors_origin(token)
+        if normalized:
+            origins.append(normalized)
     return origins if origins else DEFAULT_CORS_ORIGINS.copy()
 
 @asynccontextmanager

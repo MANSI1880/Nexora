@@ -57,3 +57,10 @@ def test_cors_excludes_wildcard_origin():
     assert get_cors_origins("*") == ["http://localhost:3000", "http://127.0.0.1:3000"]
     origins_mixed = get_cors_origins("https://nexora.vercel.app, *, https://app.nexora.com")
     assert origins_mixed == ["https://nexora.vercel.app", "https://app.nexora.com"]
+
+def test_cors_normalizes_bare_render_hostnames():
+    assert get_cors_origins("nexora-frontend.onrender.com") == ["https://nexora-frontend.onrender.com"]
+    assert get_cors_origins("nexora-frontend.onrender.com/, http://localhost:3000/") == [
+        "https://nexora-frontend.onrender.com",
+        "http://localhost:3000",
+    ]

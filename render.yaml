@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: nexora-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENVIRONMENT
+        value: production
+      - key: KNOWLEDGE_BASE_DIR
+        value: /app/knowledge-base
+      - key: CORS_ORIGINS
+        fromService:
+          type: web
+          name: nexora-frontend
+          property: host
+
+  - type: web
+    name: nexora-frontend
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    healthCheckPath: /
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: nexora-backend
+          property: host
