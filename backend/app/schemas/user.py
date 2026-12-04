@@ -22,10 +22,18 @@ class UserCreate(UserBase):
     def validate_username(cls, value: str) -> str:
         if not USERNAME_PATTERN.fullmatch(value):
             raise ValueError(
-                "Username must be 3-50 characters, start with a letter or digit, and contain only "
+                "User ID must be 3-50 characters, start with a letter or digit, and contain only "
                 "letters, digits, '.', '_' or '-'"
             )
         return value
+
+    @field_validator("email")
+    @classmethod
+    def validate_email_domain(cls, value: str) -> str:
+        normalized = str(value).strip().lower()
+        if not normalized.endswith("@gla.ac.in"):
+            raise ValueError("Only official @gla.ac.in email addresses are allowed")
+        return normalized
 
     @field_validator("password")
     @classmethod

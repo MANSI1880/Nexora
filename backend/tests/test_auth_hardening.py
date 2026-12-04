@@ -33,7 +33,7 @@ def new_username(prefix="hard"):
 
 async def register(client, username, password=GOOD_PASSWORD, email=None):
     return await client.post("/api/auth/register", json={
-        "username": username, "email": email or f"{username}@test.example", "password": password,
+        "username": username, "email": email or f"{username}@gla.ac.in", "password": password,
     })
 
 
@@ -58,7 +58,7 @@ async def test_weak_or_oversized_passwords_rejected(client, password, reason):
 
 
 def test_password_at_exactly_72_bytes_is_accepted():
-    assert UserCreate(username="valid_user", email="v@test.example", password="a" * 72).password == "a" * 72
+    assert UserCreate(username="valid_user", email="v@gla.ac.in", password="a" * 72).password == "a" * 72
 
 
 @pytest.mark.asyncio
@@ -66,6 +66,19 @@ def test_password_at_exactly_72_bytes_is_accepted():
 async def test_invalid_usernames_rejected(client, username):
     response = await register(client, username)
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_email", ["user@gmail.com", "alice@company.com", "bob@gla.ac.in.evil.com"])
+async def test_non_gla_email_rejected_with_422(client, bad_email):
+    response = await register(client, new_username(), email=bad_email)
+    assert response.status_code == 422
+    assert "gla.ac.in" in str(response.json()["detail"])
+
+
+def test_gla_email_normalized_to_lowercase():
+    user = UserCreate(username="user0001", email="User0001@GLA.AC.IN", password=GOOD_PASSWORD)
+    assert user.email == "user0001@gla.ac.in"
 
 
 def test_hash_password_refuses_more_than_72_bytes():
@@ -129,7 +142,7 @@ async def test_valid_and_invalid_login(client):
     wrong = await login(client, username, "not-the-password")
     unknown = await login(client, new_username("ghost"), "not-the-password")
     assert wrong.status_code == unknown.status_code == 401
-    assert wrong.json() == unknown.json() == {"detail": "Incorrect username or password"}
+    assert wrong.json() == unknown.json() == {"detail": "Incorrect User ID or password"}
 
 
 @pytest.mark.db
@@ -145,9 +158,9 @@ async def test_login_with_password_over_72_bytes_is_401_not_500(client):
 @pytest.mark.asyncio
 async def test_registration_conflict_is_generic(client):
     username = new_username()
-    assert (await register(client, username, email=f"{username}@test.example")).status_code == 201
-    same_username = await register(client, username, email=f"other_{username}@test.example")
-    same_email = await register(client, new_username(), email=f"{username}@test.example")
+    assert (await register(client, username, email=f"{username}@gla.ac.in")).status_code == 201
+    same_username = await register(client, username, email=f"other_{username}@gla.ac.in")
+    same_email = await register(client, new_username(), email=f"{username}@gla.ac.in")
     assert same_username.status_code == same_email.status_code == 409
     assert same_username.json() == same_email.json()
 

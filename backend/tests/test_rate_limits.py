@@ -157,10 +157,10 @@ async def test_rate_limited_login_looks_the_same_for_any_account(client, monkeyp
 @pytest.mark.asyncio
 async def test_registration_limited_by_ip(client, monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_REGISTER_IP", "1/3600")
-    fake = SimpleNamespace(id=1, username="new_user", email="n@test.example", role="user", is_active=True,
+    fake = SimpleNamespace(id=1, username="new_user", email="n@gla.ac.in", role="user", is_active=True,
                            created_at="2026-01-01T00:00:00")
     with patch("app.services.accounts.register_user", AsyncMock(return_value=fake)) as register:
-        body = {"username": "new_user", "email": "n@test.example", "password": "x" * 12}
+        body = {"username": "new_user", "email": "n@gla.ac.in", "password": "x" * 12}
         first = await client.post("/api/auth/register", json=body)
         second = await client.post("/api/auth/register", json=body)
     assert first.status_code == 201

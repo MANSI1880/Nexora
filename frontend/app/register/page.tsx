@@ -18,11 +18,18 @@ export default function RegisterPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError('');
 
+    const normalizedUsername = username.trim();
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail.endsWith('@gla.ac.in')) {
+      setError('Only official @gla.ac.in email addresses are allowed.');
+      return;
+    }
+
+    setLoading(true);
     try {
-      await authApi.register(username, email, password);
+      await authApi.register(normalizedUsername, normalizedEmail, password);
       router.push('/login');
     } catch (err) {
       // 422 field errors arrive as a list; 409 and 429 as messages.
@@ -54,7 +61,7 @@ export default function RegisterPage() {
           <div className="space-y-3.5">
             <div>
               <label htmlFor="username" className="block text-xs font-medium text-slate-700 mb-1">
-                Username
+                User ID
               </label>
               <input
                 id="username"
@@ -62,7 +69,7 @@ export default function RegisterPage() {
                 type="text"
                 required
                 className="appearance-none block w-full h-9 px-3 border border-slate-200 rounded-lg bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 text-sm transition-shadow"
-                placeholder="Username"
+                placeholder="e.g. user0001"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
               />
@@ -70,7 +77,7 @@ export default function RegisterPage() {
 
             <div>
               <label htmlFor="email" className="block text-xs font-medium text-slate-700 mb-1">
-                Email address
+                Official Email (@gla.ac.in)
               </label>
               <input
                 id="email"
@@ -78,7 +85,7 @@ export default function RegisterPage() {
                 type="email"
                 required
                 className="appearance-none block w-full h-9 px-3 border border-slate-200 rounded-lg bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 text-sm transition-shadow"
-                placeholder="you@company.com"
+                placeholder="user0001@gla.ac.in"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />

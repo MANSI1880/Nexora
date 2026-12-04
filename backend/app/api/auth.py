@@ -47,7 +47,7 @@ async def login(
         await accounts.record_login(db, form_data.username, user, success=False)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
+            detail="Incorrect User ID or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 

@@ -140,7 +140,7 @@ async def test_failed_registration_audit_leaves_no_user(monkeypatch):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         with pytest.raises(RuntimeError):
             await ac.post("/api/auth/register", json={
-                "username": username, "email": f"{username}@test.example", "password": "correct-horse-battery"})
+                "username": username, "email": f"{username}@gla.ac.in", "password": "correct-horse-battery"})
     assert await count(User, User.username == username) == 0
 
 

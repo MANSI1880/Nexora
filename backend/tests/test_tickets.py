@@ -26,7 +26,7 @@ async def auth_user(async_client):
     password = "securepassword123"
     await async_client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@test.com", "password": password}
+        json={"username": username, "email": f"{username}@gla.ac.in", "password": password}
     )
     login_resp = await async_client.post(
         "/api/auth/login",
@@ -41,7 +41,7 @@ async def auth_user_2(async_client):
     password = "securepassword123"
     await async_client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@test.com", "password": password}
+        json={"username": username, "email": f"{username}@gla.ac.in", "password": password}
     )
     login_resp = await async_client.post(
         "/api/auth/login",
@@ -56,7 +56,7 @@ async def it_support_user(async_client):
     password = "securepassword123"
     await async_client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@test.com", "password": password}
+        json={"username": username, "email": f"{username}@gla.ac.in", "password": password}
     )
     async with AsyncSessionLocal() as session:
         result = await session.execute(select(User).where(User.username == username))

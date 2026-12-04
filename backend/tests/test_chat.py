@@ -16,7 +16,7 @@ async def auth_user(async_client):
     password = "securepassword123"
     await async_client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@test.com", "password": password}
+        json={"username": username, "email": f"{username}@gla.ac.in", "password": password}
     )
     login_resp = await async_client.post(
         "/api/auth/login",

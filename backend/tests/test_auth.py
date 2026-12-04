@@ -43,12 +43,12 @@ async def test_successful_registration(async_client):
     username = f"testuser_{time.time()}"
     response = await async_client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@test.com", "password": "securepassword"}
+        json={"username": username, "email": f"{username}@gla.ac.in", "password": "securepassword"}
     )
     assert response.status_code == 201
     data = response.json()
     assert data["username"] == username
-    assert data["email"] == f"{username}@test.com"
+    assert data["email"] == f"{username}@gla.ac.in"
     assert "hashed_password" not in data
     assert "password" not in data
     assert data["role"] == "user"
@@ -58,7 +58,7 @@ async def test_successful_registration(async_client):
 @pytest.mark.asyncio
 async def test_duplicate_registration(async_client):
     username = f"dupuser_{time.time()}"
-    payload = {"username": username, "email": f"{username}@test.com", "password": "securepassword"}
+    payload = {"username": username, "email": f"{username}@gla.ac.in", "password": "securepassword"}
     
     await async_client.post("/api/auth/register", json=payload)
     response2 = await async_client.post("/api/auth/register", json=payload)
@@ -74,7 +74,7 @@ async def test_successful_login(async_client):
     
     await async_client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@test.com", "password": password}
+        json={"username": username, "email": f"{username}@gla.ac.in", "password": password}
     )
     
     response = await async_client.post(
@@ -94,7 +94,7 @@ async def test_incorrect_password(async_client):
     
     await async_client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@test.com", "password": password}
+        json={"username": username, "email": f"{username}@gla.ac.in", "password": password}
     )
     
     response = await async_client.post(
@@ -127,7 +127,7 @@ async def test_protected_route_with_valid_jwt(async_client):
     
     await async_client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@test.com", "password": password}
+        json={"username": username, "email": f"{username}@gla.ac.in", "password": password}
     )
     
     login_resp = await async_client.post(
@@ -169,7 +169,7 @@ async def test_user_role_denied_for_admin_route(async_client):
     
     await async_client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@test.com", "password": password}
+        json={"username": username, "email": f"{username}@gla.ac.in", "password": password}
     )
     
     login_resp = await async_client.post(

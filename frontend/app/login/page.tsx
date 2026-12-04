@@ -52,7 +52,7 @@ export default function LoginPage() {
           <div className="space-y-3.5">
             <div>
               <label htmlFor="username" className="block text-xs font-medium text-slate-700 mb-1">
-                Username
+                User ID
               </label>
               <input
                 id="username"
@@ -60,7 +60,7 @@ export default function LoginPage() {
                 type="text"
                 required
                 className="appearance-none block w-full h-9 px-3 border border-slate-200 rounded-lg bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 text-sm transition-shadow"
-                placeholder="Username"
+                placeholder="e.g. user0001"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
               />
