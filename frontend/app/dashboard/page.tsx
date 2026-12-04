@@ -160,30 +160,49 @@ export default function DashboardPage() {
       label: 'Pending Approval',
       barClass: 'bg-amber-500',
       count: tickets.filter((t) => t.status.toUpperCase() === 'PENDING_APPROVAL').length,
+      conditional: false,
+    },
+    {
+      key: 'APPROVED',
+      label: 'Approved',
+      barClass: 'bg-teal-500',
+      count: tickets.filter((t) => t.status.toUpperCase() === 'APPROVED').length,
+      conditional: true,
     },
     {
       key: 'OPEN',
       label: 'Open',
       barClass: 'bg-blue-600',
       count: tickets.filter((t) => t.status.toUpperCase() === 'OPEN').length,
+      conditional: false,
     },
     {
       key: 'IN_PROGRESS',
       label: 'In Progress',
       barClass: 'bg-indigo-500',
       count: tickets.filter((t) => t.status.toUpperCase() === 'IN_PROGRESS').length,
+      conditional: false,
     },
     {
       key: 'RESOLVED',
       label: 'Resolved',
       barClass: 'bg-emerald-500',
       count: tickets.filter((t) => t.status.toUpperCase() === 'RESOLVED').length,
+      conditional: false,
+    },
+    {
+      key: 'REJECTED',
+      label: 'Rejected',
+      barClass: 'bg-rose-500',
+      count: tickets.filter((t) => t.status.toUpperCase() === 'REJECTED').length,
+      conditional: true,
     },
     {
       key: 'CLOSED',
       label: 'Closed',
       barClass: 'bg-slate-400',
       count: tickets.filter((t) => t.status.toUpperCase() === 'CLOSED').length,
+      conditional: false,
     },
   ].map((segment) => ({
     ...segment,
@@ -316,18 +335,20 @@ export default function DashboardPage() {
           <p className="text-xs text-slate-400 mt-3">No tickets logged yet</p>
         ) : (
           <div className="mt-3.5 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
-            {statusDistribution.map((seg) => (
-              <div key={seg.key} className="inline-flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${seg.barClass}`} />
-                <span className="text-slate-600">{seg.label}</span>
-                <span className="font-semibold text-slate-900 tabular-nums">
-                  {isLoadingTickets ? '—' : seg.count}
-                </span>
-                {!isLoadingTickets && (
-                  <span className="text-[11px] text-slate-400 tabular-nums">({seg.pct}%)</span>
-                )}
-              </div>
-            ))}
+            {statusDistribution
+              .filter((seg) => !seg.conditional || seg.count > 0)
+              .map((seg) => (
+                <div key={seg.key} className="inline-flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full ${seg.barClass}`} />
+                  <span className="text-slate-600">{seg.label}</span>
+                  <span className="font-semibold text-slate-900 tabular-nums">
+                    {isLoadingTickets ? '—' : seg.count}
+                  </span>
+                  {!isLoadingTickets && (
+                    <span className="text-[11px] text-slate-400 tabular-nums">({seg.pct}%)</span>
+                  )}
+                </div>
+              ))}
           </div>
         )}
       </section>

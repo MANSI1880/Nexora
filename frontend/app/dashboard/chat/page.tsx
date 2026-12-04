@@ -40,6 +40,33 @@ const WELCOME_MESSAGE: Message = {
   content: 'Hello! I am Nexora, your AI IT Service Desk agent. How can I help you today?',
 };
 
+const QUICK_START_SCENARIOS = [
+  {
+    category: 'Policy Q&A',
+    title: 'Password & Security Policy',
+    prompt: 'What is our company password reset and MFA policy?',
+  },
+  {
+    category: 'Approval Workflow',
+    title: 'Software Access Request',
+    prompt: 'I need Jira access for my project',
+  },
+  {
+    category: 'IT Troubleshooting',
+    title: 'VPN & Network Issue',
+    prompt: 'My corporate VPN is failing to connect from home',
+  },
+] as const;
+
+function createTurnIds() {
+  const now = Date.now();
+  return {
+    clientMessageId: `msg-${now}-${Math.random().toString(36).slice(2, 9)}`,
+    userMsgId: now.toString(),
+    aiMsgId: (now + 1).toString(),
+  };
+}
+
 const GOVERNANCE_LABELS: Record<string, string> = {
   grounded_answer: 'Grounded RAG Answer',
   no_kb_match: 'No KB Match (Escalation Offered)',
@@ -277,11 +304,13 @@ function ChatContent() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [showHistory, setShowHistory] = useState(false);
+  const [showRecentMenu, setShowRecentMenu] = useState(false);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const recentMenuRef = useRef<HTMLDivElement>(null);
 
   const toggleTrace = (messageId: string) => {
     setExpandedTraces((prev) => ({ ...prev, [messageId]: !prev[messageId] }));
@@ -301,6 +330,26 @@ function ChatContent() {
   useEffect(() => {
     activeConvRef.current = conversationId;
   }, [conversationId]);
+
+  useEffect(() => {
+    if (!showRecentMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (recentMenuRef.current && !recentMenuRef.current.contains(e.target as Node)) {
+        setShowRecentMenu(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowRecentMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [showRecentMenu]);
 
   const updateMessage = (id: string, patch: Partial<Message>) => {
     setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
@@ -432,14 +481,13 @@ function ChatContent() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!input.trim() || isLoading) return;
+  const sendMessageText = async (rawText: string) => {
+    const userText = rawText.trim();
+    if (!userText || isLoading || isLoadingHistory) return;
 
-    const userText = input.trim();
-    const clientMessageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    const { clientMessageId, userMsgId, aiMsgId } = createTurnIds();
     const userMessage: Message = {
-      id: Date.now().toString(),
+      id: userMsgId,
       role: 'user',
       content: userText,
     };
@@ -459,6 +507,8 @@ function ChatContent() {
         setConversationId(response.conversation_id);
         updateUrlConversation(response.conversation_id);
         refreshConversations();
+      } else if (response.conversation_id) {
+        refreshConversations();
       }
 
       if (response.ticket_id) {
@@ -466,7 +516,7 @@ function ChatContent() {
       }
 
       const aiMessage: Message = {
-        id: (Date.now() + 1).toString(),
+        id: aiMsgId,
         role: 'ai',
         content: response.response,
         metadata: response,
@@ -478,7 +528,7 @@ function ChatContent() {
     } catch (err) {
       // 422 validation, 429 rate limit / quota, 503 AI unavailable, network errors.
       const errorMessage: Message = {
-        id: (Date.now() + 1).toString(),
+        id: aiMsgId,
         role: 'ai',
         content: describeApiError(err, 'Unable to connect to Nexora. Please try again.').message,
         isError: true,
@@ -487,6 +537,11 @@ function ChatContent() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendMessageText(input);
   };
 
   const handleCreateTicket = async (message: Message) => {
@@ -604,14 +659,99 @@ function ChatContent() {
               <p className="text-xs text-slate-500">Autonomous IT Service Desk</p>
             </div>
           </div>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleNewChat}
-            className="text-xs px-3 py-1.5"
-          >
-            New Session
-          </Button>
+          <div className="relative flex items-center gap-2 shrink-0" ref={recentMenuRef}>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showRecentMenu;
+                setShowRecentMenu(next);
+                if (next) refreshConversations();
+              }}
+              aria-expanded={showRecentMenu}
+              aria-haspopup="menu"
+              className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <span>Recent Chats</span>
+              {conversations.length > 0 && (
+                <span className="text-[11px] tabular-nums text-slate-400">{conversations.length}</span>
+              )}
+            </button>
+
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setShowRecentMenu(false);
+                handleNewChat();
+              }}
+              className="text-xs px-3 py-1.5"
+            >
+              New Chat
+            </Button>
+
+            {showRecentMenu && (
+              <div
+                role="menu"
+                aria-label="Saved Conversations"
+                className="absolute right-0 top-full mt-2 w-72 bg-white border border-slate-200/90 rounded-lg shadow-sm z-30 py-1.5"
+              >
+                <div className="px-3 py-1.5 border-b border-slate-100 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Saved Conversations
+                  </span>
+                  <span className="text-[11px] tabular-nums text-slate-400">
+                    {conversations.length}
+                  </span>
+                </div>
+
+                {conversations.length === 0 ? (
+                  <p className="px-3 py-4 text-xs text-slate-400 text-center">
+                    No saved conversations yet
+                  </p>
+                ) : (
+                  <ul className="max-h-64 overflow-y-auto py-1">
+                    {conversations.map((conv) => {
+                      const isActive = conv.id === conversationId;
+                      return (
+                        <li key={conv.id}>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setShowRecentMenu(false);
+                              if (conv.id !== conversationId) {
+                                loadConversation(conv.id);
+                              }
+                            }}
+                            className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                              isActive
+                                ? 'bg-blue-50 text-blue-700 font-medium'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="min-w-0 flex items-center gap-2">
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  isActive ? 'bg-blue-600' : 'bg-slate-300'
+                                }`}
+                              />
+                              <span className="truncate">{conv.title || 'Support Session'}</span>
+                            </div>
+                            <span className="text-[10px] tabular-nums text-slate-400 shrink-0">
+                              {new Date(conv.updated_at).toLocaleDateString([], {
+                                month: 'short',
+                                day: 'numeric',
+                              })}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Message Stream */}
@@ -765,6 +905,31 @@ function ChatContent() {
           )}
           <div ref={messagesEndRef} />
         </div>
+
+        {/* Quick-Start IT Scenario Cards (Empty Chat State) */}
+        {!isLoadingHistory && !isLoading && !messages.some((m) => m.role === 'user') && (
+          <div className="px-4 sm:px-6 pb-4 bg-white">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2.5">
+              Quick-Start Scenarios
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {QUICK_START_SCENARIOS.map((scenario) => (
+                <button
+                  key={scenario.title}
+                  type="button"
+                  onClick={() => sendMessageText(scenario.prompt)}
+                  className="text-left p-3.5 rounded-lg border border-slate-200/90 bg-white hover:border-blue-300 hover:bg-blue-50/40 transition-colors cursor-pointer space-y-1.5"
+                >
+                  <span className="inline-block bg-blue-50 text-blue-700 border border-blue-200/80 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded">
+                    {scenario.category}
+                  </span>
+                  <p className="text-xs font-semibold text-[#0F172A]">{scenario.title}</p>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">{scenario.prompt}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Input Bar */}
         <div className="p-4 bg-white border-t border-slate-200">
