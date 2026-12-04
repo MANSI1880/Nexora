@@ -22,13 +22,15 @@ export const ticketsApi = {
     return response.data;
   },
 
-  approve: async (id: string | number): Promise<TicketResponse> => {
-    const response = await apiClient.post<TicketResponse>(`/api/tickets/${id}/approve`);
+  approve: async (id: string | number, reason?: string): Promise<TicketResponse> => {
+    const payload = reason?.trim() ? { reason: reason.trim() } : undefined;
+    const response = await apiClient.post<TicketResponse>(`/api/tickets/${id}/approve`, payload);
     return response.data;
   },
 
-  reject: async (id: string | number): Promise<TicketResponse> => {
-    const response = await apiClient.post<TicketResponse>(`/api/tickets/${id}/reject`);
+  reject: async (id: string | number, reason?: string): Promise<TicketResponse> => {
+    const payload = reason?.trim() ? { reason: reason.trim() } : undefined;
+    const response = await apiClient.post<TicketResponse>(`/api/tickets/${id}/reject`, payload);
     return response.data;
   }
 };

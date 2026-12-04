@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import List
+from typing import List, Optional
 
 from app.database.connection import get_db
 from app.database.errors import is_lock_not_available
@@ -14,6 +15,27 @@ from app.services import ticket as ticket_service
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
 
 LOCK_CONFLICT_DETAIL = "Ticket is currently being processed by another transaction"
+
+
+class TicketDecisionBody(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+def _append_governance_decision_note(
+    db_ticket,
+    approver: User,
+    *,
+    approved: bool,
+    reason: Optional[str],
+) -> None:
+    cleaned_reason = " ".join((reason or "").split()).strip()
+    if not cleaned_reason:
+        return
+    actor = getattr(approver, "email", None) or getattr(approver, "username", None) or f"User #{approver.id}"
+    decision_label = "Approved" if approved else "Rejected"
+    audit_line = f"[Governance Decision — {decision_label} by {actor}]: {cleaned_reason}"
+    existing = (getattr(db_ticket, "description", None) or "").rstrip()
+    db_ticket.description = f"{existing}\n\n{audit_line}" if existing else audit_line
 
 @router.post("", response_model=TicketResponse, status_code=status.HTTP_201_CREATED)
 async def create_ticket_endpoint(
@@ -92,6 +114,7 @@ async def update_ticket_endpoint(
 @router.post("/{ticket_id}/approve", response_model=TicketResponse)
 async def approve_ticket_endpoint(
     ticket_id: int,
+    decision_body: Optional[TicketDecisionBody] = Body(default=None),
     current_user: User = Depends(require_role(["admin", "it_support"])),
     db: AsyncSession = Depends(get_db)
 ):
@@ -125,6 +148,13 @@ async def approve_ticket_endpoint(
             detail=f"Ticket cannot be approved in '{db_ticket.status}' status"
         )
 
+    _append_governance_decision_note(
+        db_ticket,
+        current_user,
+        approved=True,
+        reason=decision_body.reason if decision_body else None,
+    )
+
     updated_ticket, _ = await ticket_service.process_ticket_approval(
         db, db_ticket, current_user.id, approved=True
     )
@@ -133,6 +163,7 @@ async def approve_ticket_endpoint(
 @router.post("/{ticket_id}/reject", response_model=TicketResponse)
 async def reject_ticket_endpoint(
     ticket_id: int,
+    decision_body: Optional[TicketDecisionBody] = Body(default=None),
     current_user: User = Depends(require_role(["admin", "it_support"])),
     db: AsyncSession = Depends(get_db)
 ):
@@ -165,6 +196,13 @@ async def reject_ticket_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Ticket cannot be rejected in '{db_ticket.status}' status"
         )
+
+    _append_governance_decision_note(
+        db_ticket,
+        current_user,
+        approved=False,
+        reason=decision_body.reason if decision_body else None,
+    )
 
     updated_ticket, _ = await ticket_service.process_ticket_approval(
         db, db_ticket, current_user.id, approved=False

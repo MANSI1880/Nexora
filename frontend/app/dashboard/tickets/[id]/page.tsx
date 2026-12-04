@@ -23,6 +23,42 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 const emptySubscribe = () => () => {};
 const SERVER_SESSION: UserSession = { username: '', role: 'user' };
 
+interface GovernanceDecisionEntry {
+  decision: string;
+  actor: string;
+  reason: string;
+}
+
+const GOVERNANCE_LINE_REGEX =
+  /^\[Governance Decision\s*[—-]\s*(Approved|Rejected)\s+by\s+([^\]]+?)\]:\s*(.+)$/i;
+
+function extractGovernanceDecisions(rawDescription: string): {
+  cleanDescription: string;
+  decisions: GovernanceDecisionEntry[];
+} {
+  const lines = (rawDescription || '').split(/\r?\n/);
+  const cleanLines: string[] = [];
+  const decisions: GovernanceDecisionEntry[] = [];
+
+  for (const line of lines) {
+    const match = line.trim().match(GOVERNANCE_LINE_REGEX);
+    if (match) {
+      decisions.push({
+        decision: match[1],
+        actor: match[2].trim(),
+        reason: match[3].trim(),
+      });
+    } else {
+      cleanLines.push(line);
+    }
+  }
+
+  return {
+    cleanDescription: cleanLines.join('\n').trim(),
+    decisions,
+  };
+}
+
 export default function TicketDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = useSyncExternalStore(
     emptySubscribe,
@@ -36,6 +72,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [selfRaisedOverride, setSelfRaisedOverride] = useState(false);
+  const [decisionNote, setDecisionNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -70,6 +107,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
       .then((data) => {
         if (!active) return;
         setTicket(data);
+        setDecisionNote('');
         setSuggestedFix(null);
         setSuggestFixError('');
         setCopiedId(false);
@@ -139,11 +177,13 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
     setActionFeedback(null);
 
     try {
+      const trimmedNote = decisionNote.trim();
       const updatedTicket =
         decision === 'approve'
-          ? await ticketsApi.approve(ticket.id)
-          : await ticketsApi.reject(ticket.id);
+          ? await ticketsApi.approve(ticket.id, trimmedNote || undefined)
+          : await ticketsApi.reject(ticket.id, trimmedNote || undefined);
       setTicket(updatedTicket);
+      setDecisionNote('');
       setActionFeedback({
         type: 'success',
         message: `Ticket #${ticket.id} was ${decision === 'approve' ? 'approved' : 'rejected'}.`,
@@ -221,7 +261,10 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
   const progressStatuses = (STAFF_STATUS_TRANSITIONS[statusUpper] || []).filter((st) =>
     ['IN_PROGRESS', 'RESOLVED', 'CLOSED'].includes(st)
   );
-  const parsedDesc = parseTicketDescription(ticket.description);
+  const { cleanDescription, decisions: governanceDecisions } = extractGovernanceDecisions(
+    ticket.description
+  );
+  const parsedDesc = parseTicketDescription(cleanDescription);
   const isApprovalRouted =
     ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'].includes(statusUpper) ||
     /^Approval request/i.test(ticket.title);
@@ -629,25 +672,45 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
                     You cannot approve or reject a ticket you raised. A peer administrator must review it.
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-2">
-                    <button
-                      type="button"
-                      id="approve-ticket-btn"
-                      onClick={() => handleDecision('approve')}
-                      disabled={isSubmitting}
-                      className="w-full inline-flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
-                    >
-                      {isSubmitting ? 'Working...' : 'Approve Request'}
-                    </button>
-                    <button
-                      type="button"
-                      id="reject-ticket-btn"
-                      onClick={() => handleDecision('reject')}
-                      disabled={isSubmitting}
-                      className="w-full inline-flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium text-red-600 bg-white border border-slate-200 hover:bg-red-50 disabled:opacity-50 transition-colors cursor-pointer"
-                    >
-                      Reject
-                    </button>
+                  <div className="space-y-2.5">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="governance-decision-note"
+                        className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
+                      >
+                        Governance Decision Note (Optional)
+                      </label>
+                      <input
+                        id="governance-decision-note"
+                        type="text"
+                        value={decisionNote}
+                        onChange={(e) => setDecisionNote(e.target.value)}
+                        disabled={isSubmitting}
+                        maxLength={1000}
+                        placeholder="Add approval or rejection rationale..."
+                        className="w-full text-xs bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <button
+                        type="button"
+                        id="approve-ticket-btn"
+                        onClick={() => handleDecision('approve')}
+                        disabled={isSubmitting}
+                        className="w-full inline-flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        {isSubmitting ? 'Working...' : 'Approve Request'}
+                      </button>
+                      <button
+                        type="button"
+                        id="reject-ticket-btn"
+                        onClick={() => handleDecision('reject')}
+                        disabled={isSubmitting}
+                        className="w-full inline-flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium text-red-600 bg-white border border-slate-200 hover:bg-red-50 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </div>
                   </div>
                 )
               )}
@@ -707,6 +770,23 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
                   {isApprovalRouted ? 'Approval workflow queued' : 'Escalated to service queue'}
                 </p>
               </li>
+
+              {governanceDecisions.map((entry, idx) => (
+                <li key={`${entry.actor}-${idx}`} className="relative pl-5">
+                  <span
+                    className={`absolute -left-[4.5px] top-1 w-2 h-2 rounded-full ring-4 ring-white ${
+                      entry.decision.toLowerCase() === 'approved' ? 'bg-emerald-500' : 'bg-rose-500'
+                    }`}
+                  />
+                  <p className="text-xs font-medium text-slate-900">
+                    {entry.decision} by{' '}
+                    <span className="font-mono text-[11px] text-slate-600">{entry.actor}</span>
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 rounded px-2 py-1 leading-relaxed">
+                    {entry.reason}
+                  </p>
+                </li>
+              ))}
 
               <li className="relative pl-5">
                 <span className="absolute -left-[4.5px] top-1 w-2 h-2 rounded-full bg-[#0F172A] ring-4 ring-white" />
